@@ -5,6 +5,16 @@ __pycache__/
 .env
 *.py[cod]
 data/raw/*.pdf
+data/raw/
+data/processed/
+data/eda/
+data/chunk_eval/
 data/processed/vector_cache/
 neo4j/
 docs/prompts
+docs/
+evaluate/questions/*.jsonl
+evaluate/answers/
+evaluate/work/
+evaluate/results/
+*.log

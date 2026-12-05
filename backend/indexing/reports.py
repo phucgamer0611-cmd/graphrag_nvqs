@@ -1,7 +1,9 @@
-"""Tóm tắt cộng đồng theo tầng với giới hạn ngữ cảnh."""
+"""Summarize communities from fine to coarse under an 8k-token budget."""
 
+import hashlib
 import json
 import math
+from pathlib import Path
 from typing import Any
 
 import config
@@ -9,6 +11,12 @@ from backend.graph.neo4j_client import Neo4jClient
 from backend.llm.prompts import community_report_messages, community_report_repair_messages
 
 COMMUNITY_REPORT_RETRIES = 2
+REPORT_CACHE_VERSION = "podcast-community-report-v2-numctx8192"
+
+
+def _report_cache_key(model: str, context: str, ctx_tokens: int) -> str:
+    payload = "\0".join((REPORT_CACHE_VERSION, model, str(ctx_tokens), context))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _estimated_tokens(text: str, chars_per_token: float) -> int:
@@ -23,16 +31,16 @@ def fit_community_context(
     chars_per_token: float = config.CHARS_PER_TOKEN,
 ) -> tuple[str, int]:
     if ctx_tokens < 1 or chars_per_token <= 0:
-        raise ValueError("Ngân sách token và hệ số ký tự trên token phải lớn hơn 0.")
+        raise ValueError("Token budget and characters-per-token must be positive.")
     budget = ctx_tokens * chars_per_token
 
     def render(entity_rows: list[dict[str, Any]], relation_rows: list[dict[str, Any]]) -> str:
-        lines = ["Thực thể:"]
+        lines = ["Entities:"]
         lines.extend(
             f"- {item.get('name', '')} ({item.get('type', '')}): {item.get('description', '')}"
             for item in entity_rows
         )
-        lines.append("Quan hệ:")
+        lines.append("Relationships:")
         lines.extend(
             f"- {item.get('source', '')} -> {item.get('target', '')} "
             f"({item.get('weight', 1)}): {item.get('description', '')}"
@@ -41,19 +49,38 @@ def fit_community_context(
         return "\n".join(lines)
 
     context = render(entities, relationships)
+    used_child_reports = False
     if len(context) > budget and child_reports:
-        context = "Báo cáo cộng đồng con:\n" + "\n".join(
-            f"- {item.get('title', '')}: {item.get('summary', '')}" for item in child_reports
+        prioritized_children = sorted(
+            child_reports,
+            key=lambda item: (-float(item.get("importance", 0)), item.get("title", "")),
         )
-    if len(context) > budget:
+        lines = ["Child community reports:"]
+        for item in prioritized_children:
+            line = f"- {item.get('title', '')}: {item.get('summary', '')}"
+            candidate = "\n".join(lines + [line])
+            if len(candidate) <= budget:
+                lines.append(line)
+                continue
+            if len(lines) == 1:
+                available = max(0, budget - len("\n".join(lines)) - 1)
+                if available:
+                    lines.append(line[:available])
+            break
+        context = "\n".join(lines)
+        used_child_reports = True
+    if len(context) > budget and not used_child_reports:
         degree: dict[str, int] = {}
         for relationship in relationships:
-            for key in (relationship.get("source_key"), relationship.get("target_key")):
+            for key in (relationship.get("source_id"), relationship.get("target_id")):
                 if key:
                     degree[key] = degree.get(key, 0) + 1
         ordered = sorted(
             entities,
-            key=lambda item: (-degree.get(item.get("key", ""), 0), item.get("key", "")),
+            key=lambda item: (
+                -degree.get(item.get("entity_id", ""), 0),
+                item.get("entity_id", ""),
+            ),
         )
         selected: list[dict[str, Any]] = []
         for entity in ordered:
@@ -61,11 +88,12 @@ def fit_community_context(
             if len(candidate) > budget:
                 continue
             selected.append(entity)
-        selected_keys = {item.get("key") for item in selected}
+        selected_keys = {item.get("entity_id") for item in selected}
         selected_relationships = [
             item
             for item in relationships
-            if item.get("source_key") in selected_keys and item.get("target_key") in selected_keys
+            if item.get("source_id") in selected_keys
+            and item.get("target_id") in selected_keys
         ]
         context = render(selected, selected_relationships)
     if len(context) > budget:
@@ -78,23 +106,23 @@ def validate_community_report(value: dict[str, Any]) -> dict[str, Any]:
     summary = str(value.get("summary", "")).strip()
     findings = value.get("findings")
     if not title or not summary:
-        raise ValueError("Báo cáo cộng đồng cần title và summary.")
+        raise ValueError("Community reports need title and summary.")
     if not isinstance(findings, list) or not 1 <= len(findings) <= 5:
-        raise ValueError("Báo cáo cộng đồng cần từ 1 đến 5 finding.")
+        raise ValueError("Community reports need 1 to 5 findings.")
     try:
         rating = float(value.get("rating"))
     except (TypeError, ValueError) as error:
-        raise ValueError("rating phải là số từ 0 đến 10.") from error
+        raise ValueError("rating must be a number from 0 to 10.") from error
     if not 0 <= rating <= 10:
-        raise ValueError("rating phải nằm trong khoảng 0 đến 10.")
+        raise ValueError("rating must be from 0 to 10.")
     normalized_findings = []
     for finding in findings:
         if not isinstance(finding, dict):
-            raise ValueError("Mỗi finding phải là một object.")
+            raise ValueError("Each finding must be an object.")
         finding_summary = str(finding.get("summary", "")).strip()
         explanation = str(finding.get("explanation", "")).strip()
         if not finding_summary or not explanation:
-            raise ValueError("Mỗi finding cần summary và explanation.")
+            raise ValueError("Each finding needs summary and explanation.")
         normalized_findings.append({"summary": finding_summary, "explanation": explanation})
     return {
         "title": title,
@@ -110,9 +138,9 @@ def _low_quality_report(
     community_id: str,
     context: str,
 ) -> dict[str, Any]:
-    title = str(value.get("title", "")).strip() or f"Cộng đồng {community_id}"
+    title = str(value.get("title", "")).strip() or f"Community {community_id}"
     summary = str(value.get("summary", "")).strip() or (
-        "Không tạo được báo cáo hợp lệ sau hai lần thử sửa định dạng."
+        "A valid report could not be generated after two format-repair attempts."
     )
     try:
         rating = float(value.get("rating"))
@@ -135,7 +163,7 @@ def _low_quality_report(
                 break
 
     if not str(value.get("summary", "")).strip() and context:
-        summary += f" Ngữ cảnh: {context[:500]}"
+        summary += f" Context: {context[:500]}"
     return {
         "title": title,
         "summary": summary,
@@ -151,31 +179,41 @@ def generate_community_reports(
     *,
     ctx_tokens: int = config.CTX_TOKENS,
     chars_per_token: float = config.CHARS_PER_TOKEN,
+    cache_dir: Path | None = None,
 ) -> dict[str, Any]:
     communities = client.read_only_query(
         "MATCH (community:Community) RETURN community.community_id AS community_id, "
-        "community.level AS level, community.title AS title, community.summary AS summary, "
+        "community.level AS level, community.paper_level AS paper_level, "
+        "community.title AS title, community.summary AS summary, "
+        "community.findings_json AS findings_json, "
         "community.low_quality AS low_quality, "
-        "community.report_llm_calls AS report_llm_calls "
-        "ORDER BY community.level DESC, community.community_id"
+        "community.report_llm_calls AS report_llm_calls, "
+        "community.report_cache_version AS report_cache_version "
+        "ORDER BY community.paper_level DESC, community.community_id"
     )
     has_multiple_levels = len({community["level"] for community in communities}) >= 2
     reports = []
     low_quality_count = 0
     llm_calls_total = 0
+    report_cache_dir = cache_dir or config.GRAPH_CACHE_DIR / "community_reports"
+    report_cache_dir.mkdir(parents=True, exist_ok=True)
 
     def log_progress(position: int) -> None:
         if position % 10 == 0 or position == len(communities):
             remaining = len(communities) - position
             print(
-                f"Tiến độ báo cáo {position}/{len(communities)}: LLM đã chạy "
-                f"{llm_calls_total}; ước tính còn {remaining}-"
-                f"{remaining * (COMMUNITY_REPORT_RETRIES + 1)} lượt."
+                f"Report progress {position}/{len(communities)}: "
+                f"{llm_calls_total} LLM calls completed; estimated "
+                f"{remaining}-{remaining * (COMMUNITY_REPORT_RETRIES + 1)} calls remaining."
             )
 
     for position, community in enumerate(communities, start=1):
         community_id = community["community_id"]
-        if community.get("summary") and community.get("title"):
+        if (
+            community.get("summary")
+            and community.get("title")
+            and community.get("report_cache_version") == REPORT_CACHE_VERSION
+        ):
             low_quality = bool(community.get("low_quality", False))
             low_quality_count += int(low_quality)
             llm_calls_total += int(community.get("report_llm_calls") or 0)
@@ -183,36 +221,44 @@ def generate_community_reports(
                 {
                     "community_id": community_id,
                     "level": community["level"],
-                    "tokens": _estimated_tokens(str(community["summary"]), chars_per_token),
+                    "paper_level": community["paper_level"],
+                    "tokens": _estimated_tokens(
+                        str(community["summary"])
+                        + str(community.get("findings_json") or ""),
+                        chars_per_token,
+                    ),
                     "low_quality": low_quality,
                 }
             )
             log_progress(position)
             continue
-        print(f"Đang tóm tắt cộng đồng {position}/{len(communities)}: {community_id}")
+        print(f"Summarizing community {position}/{len(communities)}: {community_id}")
         entities = client.read_only_query(
             "MATCH (entity:Entity)-[:IN_COMMUNITY]->(:Community {community_id: $community_id}) "
-            "RETURN entity.key AS key, entity.name AS name, entity.type AS type, "
-            "entity.description AS description ORDER BY entity.key",
+            "RETURN entity.entity_id AS entity_id, entity.name AS name, entity.type AS type, "
+            "entity.description AS description ORDER BY entity.entity_id",
             {"community_id": community_id},
         )
-        entity_keys = [item["key"] for item in entities]
+        entity_ids = [item["entity_id"] for item in entities]
         relationships = (
             client.read_only_query(
                 "MATCH (source:Entity)-[relationship:RELATED]->(target:Entity) "
-                "WHERE source.key IN $keys AND target.key IN $keys "
-                "RETURN source.key AS source_key, source.name AS source, target.key AS target_key, "
+                "WHERE source.entity_id IN $entity_ids AND target.entity_id IN $entity_ids "
+                "RETURN source.entity_id AS source_id, source.name AS source, "
+                "target.entity_id AS target_id, "
                 "target.name AS target, relationship.description AS description, "
-                "relationship.weight AS weight ORDER BY source.key, target.key",
-                {"keys": entity_keys},
+                "relationship.weight AS weight ORDER BY source.entity_id, target.entity_id",
+                {"entity_ids": entity_ids},
             )
-            if entity_keys
+            if entity_ids
             else []
         )
         children = (
             client.read_only_query(
                 "MATCH (child:Community)-[:CHILD_OF]->(:Community {community_id: $community_id}) "
-                "RETURN child.title AS title, child.summary AS summary ORDER BY child.community_id",
+                "RETURN child.title AS title, child.summary AS summary, "
+                "toFloat(child.n_entities) AS importance "
+                "ORDER BY importance DESC, child.community_id",
                 {"community_id": community_id},
             )
             if has_multiple_levels
@@ -227,37 +273,66 @@ def generate_community_reports(
         )
         from backend.indexing.extract import parse_json_object
 
-        messages = community_report_messages(context)
-        candidate: dict[str, Any] = {}
+        cache_key = _report_cache_key(llm.model, context, ctx_tokens)
+        cache_path = report_cache_dir / f"{cache_key}.json"
         report: dict[str, Any] | None = None
-        last_error: ValueError | None = None
-        report_calls_before = llm.calls
-        for attempt in range(COMMUNITY_REPORT_RETRIES + 1):
-            raw = llm.chat(
-                messages,
-                json_mode=True,
-                temperature=0.1,
-                num_predict=1536,
+        report_llm_calls = 0
+        if cache_path.is_file():
+            cached = json.loads(cache_path.read_text(encoding="utf-8"))
+            if cached.get("cache_version") != REPORT_CACHE_VERSION:
+                raise ValueError(f"Unsupported report cache version: {cache_path}")
+            report = (
+                _low_quality_report(cached, community_id, context)
+                if cached.get("low_quality")
+                else validate_community_report(cached)
             )
-            try:
-                candidate = parse_json_object(raw)
-                report = validate_community_report(candidate)
-                break
-            except ValueError as error:
-                last_error = error
-                if attempt < COMMUNITY_REPORT_RETRIES:
-                    messages = community_report_repair_messages(context, raw, str(error))
-                else:
-                    report = _low_quality_report(candidate, community_id, context)
-                    print(
-                        f"Cộng đồng {community_id}: vẫn không đủ định dạng sau "
-                        f"{COMMUNITY_REPORT_RETRIES} lần sửa; "
-                        f"lưu báo cáo low_quality=true ({last_error})."
-                    )
-        if report is None:
-            raise RuntimeError(f"Không tạo được báo cáo cho cộng đồng {community_id}.")
-
-        report_llm_calls = llm.calls - report_calls_before
+            report_llm_calls = int(cached.get("llm_calls", 0))
+            print(f"Reused cached community report for {community_id}.")
+        else:
+            messages = community_report_messages(context)
+            candidate: dict[str, Any] = {}
+            last_error: ValueError | None = None
+            report_calls_before = llm.calls
+            for attempt in range(COMMUNITY_REPORT_RETRIES + 1):
+                raw = llm.chat(
+                    messages,
+                    json_mode=True,
+                    temperature=0.1,
+                    num_predict=1536,
+                )
+                try:
+                    candidate = parse_json_object(raw)
+                    report = validate_community_report(candidate)
+                    break
+                except ValueError as error:
+                    last_error = error
+                    if attempt < COMMUNITY_REPORT_RETRIES:
+                        messages = community_report_repair_messages(
+                            context,
+                            raw,
+                            str(error),
+                        )
+                    else:
+                        report = _low_quality_report(candidate, community_id, context)
+                        print(
+                            f"Community {community_id}: invalid after "
+                            f"{COMMUNITY_REPORT_RETRIES} format repairs; "
+                            f"saving low_quality=true ({last_error})."
+                        )
+            if report is None:
+                raise RuntimeError(f"Could not create a report for community {community_id}.")
+            report_llm_calls = llm.calls - report_calls_before
+            cached_report = {
+                **report,
+                "llm_calls": report_llm_calls,
+                "cache_version": REPORT_CACHE_VERSION,
+            }
+            temporary_path = cache_path.with_suffix(".json.tmp")
+            temporary_path.write_text(
+                json.dumps(cached_report, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            temporary_path.replace(cache_path)
         llm_calls_total += report_llm_calls
         findings_json = json.dumps(report["findings"], ensure_ascii=False)
         client.write_query(
@@ -265,7 +340,8 @@ def generate_community_reports(
             "SET community.title = $title, community.summary = $summary, "
             "community.rating = $rating, community.findings_json = $findings_json, "
             "community.low_quality = $low_quality, "
-            "community.report_llm_calls = $report_llm_calls",
+            "community.report_llm_calls = $report_llm_calls, "
+            "community.report_cache_version = $report_cache_version",
             {
                 "community_id": community_id,
                 "title": report["title"],
@@ -274,6 +350,7 @@ def generate_community_reports(
                 "findings_json": findings_json,
                 "low_quality": report["low_quality"],
                 "report_llm_calls": report_llm_calls,
+                "report_cache_version": REPORT_CACHE_VERSION,
             },
         )
         low_quality_count += int(report["low_quality"])
@@ -281,6 +358,7 @@ def generate_community_reports(
             {
                 "community_id": community_id,
                 "level": community["level"],
+                "paper_level": community["paper_level"],
                 "tokens": _estimated_tokens(report["summary"] + findings_json, chars_per_token),
                 "low_quality": report["low_quality"],
             }
@@ -291,7 +369,9 @@ def generate_community_reports(
         "low_quality_report_count": low_quality_count,
         "llm_calls": llm_calls_total,
         "report_tokens_by_level": {
-            str(level): sum(item["tokens"] for item in reports if item["level"] == level)
-            for level in sorted({item["level"] for item in reports})
+            str(level): sum(
+                item["tokens"] for item in reports if item["paper_level"] == level
+            )
+            for level in sorted({item["paper_level"] for item in reports})
         },
     }

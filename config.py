@@ -38,6 +38,7 @@ GRAPH_CHUNKS = os.getenv("GRAPH_CHUNKS", "paper600").strip().lower()
 GLEANING = int(os.getenv("GLEANING", "1"))
 MAX_COMMUNITY_SIZE = int(os.getenv("MAX_COMMUNITY_SIZE", "10"))
 MAX_COMMUNITY_LEVEL = int(os.getenv("MAX_COMMUNITY_LEVEL", "4"))
-CTX_TOKENS = int(os.getenv("CTX_TOKENS", "4096"))
+CTX_TOKENS = int(os.getenv("CTX_TOKENS", "8192"))
+ASK_TIMEOUT_SECONDS = int(os.getenv("ASK_TIMEOUT_SECONDS", "900"))
 ENABLE_TS = os.getenv("ENABLE_TS", "0") == "1"
 GRAPH_CACHE_DIR = _project_path("GRAPH_CACHE_DIR", "data/processed/graph_cache")

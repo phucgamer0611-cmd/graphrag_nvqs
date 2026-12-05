@@ -1,29 +1,41 @@
-"""Mẫu chỉ dẫn cho trích xuất đồ thị và hỏi đáp."""
+"""English prompts for podcast knowledge extraction and question answering."""
 
-ENTITY_TYPES = (
-    "cơ quan hoặc tổ chức",
-    "nhóm đối tượng",
-    "hành vi",
-    "quyền",
-    "nghĩa vụ",
-    "thủ tục",
-    "thời hạn",
-    "chế độ chính sách",
-    "điều khoản",
-)
+import json
+from typing import Any
 
 
-def extraction_system_prompt(language: str = "Vietnamese") -> str:
-    types = ", ".join(ENTITY_TYPES)
+def extraction_system_prompt() -> str:
+    example = {
+        "entities": [
+            {
+                "name": "Ada Lovelace",
+                "type": "person",
+                "description": "A mathematician discussed in the source.",
+            },
+            {
+                "name": "Analytical Engine",
+                "type": "technology",
+                "description": "A computing machine discussed in the source.",
+            },
+        ],
+        "relationships": [
+            {
+                "source": "Ada Lovelace",
+                "target": "Analytical Engine",
+                "description": "Ada Lovelace wrote notes about the machine.",
+                "strength": 8,
+            }
+        ],
+    }
     return (
-        "You extract a faithful knowledge graph from Vietnamese legal text. "
-        "Return exactly one JSON object with keys entities and relationships. "
-        f"Entity types may include: {types}. "
-        "Every entity must have name copied verbatim from the source, type, and description. "
-        "Every relationship must have source and target names matching entities, a description, "
-        "and strength as an integer from 1 to 10. "
-        f"Write every description in {language}. Do not infer facts not stated in the source. "
-        "Use empty arrays when nothing can be extracted."
+        "Extract a faithful knowledge graph from the English podcast transcript. Return exactly "
+        "one JSON object with arrays named entities and relationships. Each entity must contain "
+        "name, type, and description. Suggested types include person, organization, technology, "
+        "concept, event, and location. Each relationship must contain source and target names "
+        "that exactly match entities in this response, a concise description, and integer "
+        "strength from 1 to 10. Copy names from the source and do not infer unsupported facts. "
+        "Use empty arrays when nothing can be extracted. Example:\n"
+        + json.dumps(example, ensure_ascii=False)
     )
 
 
@@ -36,27 +48,28 @@ def extraction_user_prompt(
     prior = ""
     if existing_entities or existing_relationships:
         prior = (
-            "\nPreviously extracted entities: "
+            "\nAlready extracted entities: "
             + ", ".join(existing_entities or [])
-            + "\nPreviously extracted relationships: "
+            + "\nAlready extracted relationships: "
             + "; ".join(
-                f"{item.get('source', '')} -> {item.get('target', '')}: {item.get('description', '')}"
+                f"{item.get('source', '')} -> {item.get('target', '')}: "
+                f"{item.get('description', '')}"
                 for item in existing_relationships or []
             )
-            + "\nReturn only additional entities and relationships that are explicitly supported by the text."
+            + "\nCheck whether any important entities or relationships were missed. "
+            "Return only additional information explicitly supported by the transcript."
         )
-    return f"Source text:\n{chunk_text}{prior}"
+    return f"Transcript excerpt:\n{chunk_text}{prior}"
 
 
 def extraction_messages(
     chunk_text: str,
     *,
-    language: str = "Vietnamese",
     existing_entities: list[str] | None = None,
     existing_relationships: list[dict[str, str]] | None = None,
 ) -> list[dict[str, str]]:
     return [
-        {"role": "system", "content": extraction_system_prompt(language)},
+        {"role": "system", "content": extraction_system_prompt()},
         {
             "role": "user",
             "content": extraction_user_prompt(
@@ -75,65 +88,64 @@ def extraction_repair_messages(
     *,
     existing_entities: list[str] | None = None,
     existing_relationships: list[dict[str, str]] | None = None,
-    language: str = "Vietnamese",
 ) -> list[dict[str, str]]:
     return [
         {
             "role": "system",
             "content": (
-                "Sửa kết quả trích xuất thành đúng một JSON object có entities và relationships. "
-                "Mỗi entity cần name, type, description; mỗi relationship cần source, target, "
-                "description, strength là số từ 1 đến 10. Chỉ giữ thông tin được văn bản hỗ trợ, "
-                "không cắt cụt JSON và không thêm markdown. "
-                f"Viết mô tả bằng {language}."
+                "Repair the extraction as exactly one valid JSON object with entities and "
+                "relationships arrays. Every entity needs non-empty name, type, and description. "
+                "Every relationship needs source, target, description, and integer strength "
+                "between 1 and 10; both endpoints must match entity names. Keep supported facts, "
+                "do not invent details, and output JSON only without markdown."
             ),
         },
         {
             "role": "user",
             "content": (
-                f"{extraction_user_prompt(chunk_text, existing_entities=existing_entities, existing_relationships=existing_relationships)}\n\n"
-                f"Lỗi cần sửa: {validation_error}\n\n"
-                f"Kết quả JSON cần sửa:\n{previous_response}"
+                f"{extraction_user_prompt(chunk_text, existing_entities=existing_entities, existing_relationships=existing_relationships)}"
+                f"\n\nValidation issue: {validation_error}\n\nResponse to repair:\n{previous_response}"
             ),
         },
     ]
 
 
-def final_answer_messages(question: str, context: str, language: str = "Vietnamese") -> list[dict[str, str]]:
+def final_answer_messages(question: str, context: str) -> list[dict[str, str]]:
     return [
         {
             "role": "system",
             "content": (
-                f"Trả lời câu hỏi bằng {language}, chỉ dựa trên ngữ cảnh được cung cấp. "
-                "Nếu ngữ cảnh không đủ, hãy nêu rõ điều chưa xác định. Không bịa điều luật hoặc dữ kiện."
+                "Answer the question in English using only the supplied context. State what is "
+                "unknown when the context is insufficient. Do not invent facts."
             ),
         },
-        {"role": "user", "content": f"Câu hỏi:\n{question}\n\nNgữ cảnh:\n{context}"},
+        {"role": "user", "content": f"Question:\n{question}\n\nContext:\n{context}"},
     ]
 
 
-def map_summary_messages(question: str, context: str, language: str = "Vietnamese") -> list[dict[str, str]]:
+def map_summary_messages(question: str, context: str) -> list[dict[str, str]]:
     return [
         {
             "role": "system",
             "content": (
-                "Tìm các ý trong ngữ cảnh giúp trả lời câu hỏi. Trả JSON có khóa items, "
-                "mỗi mục gồm summary, explanation, usefulness từ 0 đến 100. "
-                f"Viết bằng {language}, không thêm thông tin ngoài ngữ cảnh."
+                "Extract useful information for answering the question. Return one JSON object "
+                "with an items array; each item has summary, explanation, and usefulness from "
+                "0 to 100. Write in English and do not add facts absent from the context."
             ),
         },
-        {"role": "user", "content": f"Câu hỏi:\n{question}\n\nNgữ cảnh:\n{context}"},
+        {"role": "user", "content": f"Question:\n{question}\n\nContext:\n{context}"},
     ]
 
 
-def community_report_messages(context: str, language: str = "Vietnamese") -> list[dict[str, str]]:
+def community_report_messages(context: str) -> list[dict[str, str]]:
     return [
         {
             "role": "system",
             "content": (
-                "Tóm tắt dữ liệu đồ thị trong một JSON object có title, summary, rating, findings. "
-                "rating từ 0 đến 10. findings gồm 1 đến 5 mục, mỗi mục có summary và explanation. "
-                f"Viết bằng {language}; chỉ dùng thực thể, quan hệ và văn bản nguồn được cung cấp."
+                "Summarize this podcast knowledge-graph community in exactly one JSON object "
+                "with title, summary, rating, and findings. Rating is from 0 to 10. Findings "
+                "must contain 1 to 5 objects, each with summary and explanation. Write in English "
+                "and use only the supplied entities, relationships, and source context."
             ),
         },
         {"role": "user", "content": context},
@@ -144,24 +156,22 @@ def community_report_repair_messages(
     context: str,
     previous_response: str,
     validation_error: str,
-    language: str = "Vietnamese",
 ) -> list[dict[str, str]]:
     return [
         {
             "role": "system",
             "content": (
-                "Sửa câu trả lời thành đúng một JSON object có title, summary, rating, findings. "
-                "rating phải từ 0 đến 10; findings phải là 1 đến 5 object, mỗi object có summary "
-                "và explanation không rỗng. Giữ nguyên các thông tin được hỗ trợ, không bịa thêm. "
-                f"Viết bằng {language}; chỉ xuất JSON, không thêm markdown hay lời giải thích."
+                "Repair the response as exactly one JSON object with title, summary, rating, and "
+                "1 to 5 findings. Each finding needs non-empty summary and explanation. Rating "
+                "must be a number from 0 to 10. Preserve supported information, do not invent "
+                "facts, and output JSON only without markdown."
             ),
         },
         {
             "role": "user",
             "content": (
-                f"Ngữ cảnh gốc:\n{context}\n\n"
-                f"Lỗi định dạng cần sửa: {validation_error}\n\n"
-                f"Câu trả lời cần sửa:\n{previous_response}"
+                f"Original context:\n{context}\n\nValidation issue: {validation_error}"
+                f"\n\nResponse to repair:\n{previous_response}"
             ),
         },
     ]

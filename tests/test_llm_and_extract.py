@@ -40,6 +40,7 @@ def test_ollama_client_requests_json_mode_and_disables_thinking():
     assert client.calls == 1
     assert fake.arguments[0]["format"] == "json"
     assert fake.arguments[0]["think"] is False
+    assert fake.arguments[0]["options"]["num_ctx"] > 0
 
 
 def test_ollama_client_retries_transient_errors_and_counts_attempts(monkeypatch):
@@ -62,57 +63,58 @@ def test_ollama_client_surfaces_network_failure_after_retry_limit(monkeypatch):
 def test_parse_json_object_handles_fences_trailing_commas_and_surrounding_text():
     parsed = parse_json_object('prefix ```json\n{"entities": [], "relationships": [],}\n``` suffix')
     assert parsed == {"entities": [], "relationships": []}
-    with pytest.raises(ValueError, match="Không phân tích được"):
+    with pytest.raises(ValueError, match="JSON"):
         parse_json_object("not json")
 
 
-def test_normalize_entity_key_uses_nfc_whitespace_and_lowercase():
-    assert normalize_entity_key("  HỘI   ĐỒNG ") == normalize_entity_key("hội đồng")
-    with pytest.raises(ValueError, match="không được để trống"):
-        normalize_entity_key("   ")
+def test_normalize_entity_key_casefolds_punctuation_and_leading_article():
+    assert normalize_entity_key("  The Foo! ") == "foo"
+    assert normalize_entity_key("Ada Lovelace") == "ada lovelace"
+    with pytest.raises(ValueError, match="empty"):
+        normalize_entity_key(" !!! ")
 
 
-def test_extraction_prompt_uses_requested_language_and_legal_entity_types():
-    messages = extraction_messages("Văn bản luật", language="Vietnamese")
-    assert "Vietnamese" in messages[0]["content"]
-    assert "nghĩa vụ" in messages[0]["content"]
-    assert "Văn bản luật" in messages[1]["content"]
+def test_extraction_prompt_is_english_and_includes_required_example():
+    messages = extraction_messages("A transcript about an engineer.")
+    assert "podcast transcript" in messages[0]["content"]
+    assert '"Ada Lovelace"' in messages[0]["content"]
+    assert "A transcript about an engineer." in messages[1]["content"]
 
 
 def test_extract_chunk_gleans_additions_then_stops_and_caches(tmp_path):
     first = _payload(
         entities=[
-            {"name": "  Hội đồng  ", "type": "cơ quan", "description": "Thực hiện nhiệm vụ."},
-            {"name": "Hội đồng", "type": "cơ quan", "description": "Bản lặp."},
-            {"name": "Công dân", "type": "nhóm", "description": "Đối tượng."},
+            {"name": "  The Platform  ", "type": "technology", "description": "A product."},
+            {"name": "Platform", "type": "technology", "description": "Duplicate."},
+            {"name": "Ava Chen", "type": "person", "description": "A host."},
         ],
         relationships=[
             {
-                "source": "Hội đồng",
-                "target": "Công dân",
-                "description": "tổ chức tuyển chọn",
+                "source": "Ava Chen",
+                "target": "The Platform",
+                "description": "introduced",
                 "strength": 8,
             }
         ],
     )
     second = _payload(
         entities=[
-            {"name": "Hội đồng", "type": "cơ quan", "description": "Trùng."},
-            {"name": "Ủy ban nhân dân", "type": "cơ quan", "description": "Cơ quan cấp tỉnh."},
+            {"name": "Ava Chen", "type": "person", "description": "Duplicate."},
+            {"name": "Northstar Labs", "type": "organization", "description": "A company."},
         ]
     )
     fake = FakeOllama([first, second, _payload()])
     llm = OllamaClient(client=fake, max_retries=0)
-    chunk = {"chunk_id": "d001-p1", "text": "Hội đồng tổ chức tuyển chọn công dân."}
+    chunk = {"chunk_id": "ep_001_0001", "text": "Ava Chen introduced the Platform."}
     result = extract_chunk(chunk, llm, max_gleaning=2, cache_dir=tmp_path)
-    assert [entity["key"] for entity in result["entities"]] == [
-        "hội đồng",
-        "công dân",
-        "ủy ban nhân dân",
+    assert [entity["entity_id"] for entity in result["entities"]] == [
+        "platform",
+        "ava chen",
+        "northstar labs",
     ]
     assert result["relationships"][0]["strength"] == 8
+    assert result["low_quality"] is False
     assert llm.calls == 3
-    assert len(fake.arguments) == 3
     cached = extract_chunk(
         chunk,
         OllamaClient(client=FakeOllama([]), max_retries=0),
@@ -122,74 +124,71 @@ def test_extract_chunk_gleans_additions_then_stops_and_caches(tmp_path):
     assert cached == result
 
 
-def test_extract_chunk_stops_after_empty_gleaning_and_rejects_bad_items(tmp_path):
-    fake = FakeOllama([_payload(), _payload()])
-    llm = OllamaClient(client=fake, max_retries=0)
-    assert extract_chunk(
-        {"chunk_id": "empty", "text": "Không có dữ kiện."},
-        llm,
-        max_gleaning=3,
-        cache_dir=tmp_path,
-    ) == {"entities": [], "relationships": []}
-    assert llm.calls == 2
-    invalid = '{"entities": [{"name": "", "type": "x"}], "relationships": []}'
-    malformed = FakeOllama([invalid, invalid, invalid])
-    with pytest.raises(ValueError, match="name và type"):
-        extract_chunk(
-            {"chunk_id": "bad", "text": "x"},
-            OllamaClient(client=malformed, max_retries=0),
-            max_gleaning=0,
-            cache_dir=tmp_path,
-        )
-    assert len(malformed.arguments) == 3
-
-
 def test_extract_chunk_repairs_invalid_json_before_caching(tmp_path):
-    fake = FakeOllama(
-        [
-            "not json",
-            _payload(entities=[{"name": "Công dân", "type": "nhóm", "description": "Người."}]),
-        ]
-    )
+    entity = [{"name": "Morgan Lee", "type": "person", "description": "A guest."}]
+    fake = FakeOllama(["not json", _payload(entities=entity)])
     llm = OllamaClient(client=fake, max_retries=0)
-
     result = extract_chunk(
-        {"chunk_id": "repair", "text": "Công dân thực hiện nghĩa vụ."},
+        {"chunk_id": "repair", "text": "Morgan Lee joined the podcast."},
         llm,
         max_gleaning=0,
         cache_dir=tmp_path,
     )
-
-    assert [entity["name"] for entity in result["entities"]] == ["Công dân"]
+    assert result["entities"][0]["name"] == "Morgan Lee"
+    assert result["low_quality"] is False
     assert llm.calls == 2
-    assert "Sửa kết quả trích xuất" in fake.arguments[1]["messages"][0]["content"]
+    assert "Repair the extraction" in fake.arguments[1]["messages"][0]["content"]
 
 
-def test_extract_chunk_keeps_valid_entities_and_skips_malformed_relationships(tmp_path):
-    payload = _payload(
-        entities=[
-            {"name": "Hội đồng", "type": "cơ quan", "description": "Cơ quan."},
-            {"name": "Công dân", "type": "nhóm", "description": "Đối tượng."},
-        ],
-        relationships=[
-            {"source": "Hội đồng", "target": "Công dân", "strength": 8},
-            {
-                "source": "Hội đồng",
-                "target": "Công dân",
-                "description": "tổ chức tuyển chọn",
-                "strength": 8,
-            },
-        ],
-    )
-    llm = OllamaClient(client=FakeOllama([payload]), max_retries=0)
-
+def test_extract_chunk_keeps_valid_entities_and_marks_low_quality_after_retries(tmp_path):
+    payload = '{"entities": [{"name": "Alex Rivera", "type": "person", "description": "Host."}, {"name": "", "type": ""}], "relationships": []}'
+    fake = FakeOllama([payload, payload, payload])
     result = extract_chunk(
-        {"chunk_id": "partial", "text": "Hội đồng tổ chức tuyển chọn công dân."},
-        llm,
+        {"chunk_id": "partial", "text": "Alex Rivera hosted the show."},
+        OllamaClient(client=fake, max_retries=0),
         max_gleaning=0,
         cache_dir=tmp_path,
     )
+    assert [item["name"] for item in result["entities"]] == ["Alex Rivera"]
+    assert result["low_quality"] is True
+    assert len(result["validation_errors"]) == 1
+    assert len(fake.arguments) == 3
 
-    assert len(result["entities"]) == 2
-    assert len(result["relationships"]) == 1
+
+def test_extract_chunk_drops_relationship_with_unknown_endpoint(tmp_path):
+    payload = _payload(
+        entities=[{"name": "Alex Rivera", "type": "person", "description": "Host."}],
+        relationships=[
+            {
+                "source": "Alex Rivera",
+                "target": "Unknown Device",
+                "description": "used",
+                "strength": 5,
+            }
+        ],
+    )
+    fake = FakeOllama([payload, payload, payload])
+    result = extract_chunk(
+        {"chunk_id": "dangling", "text": "Alex Rivera used a device."},
+        OllamaClient(client=fake, max_retries=0),
+        max_gleaning=0,
+        cache_dir=tmp_path,
+    )
+    assert result["entities"]
+    assert result["relationships"] == []
     assert result["skipped_relationship_count"] == 1
+    assert result["low_quality"] is True
+
+
+def test_extract_chunk_returns_low_quality_on_unrecoverable_json(tmp_path):
+    fake = FakeOllama(["invalid"] * 3)
+    result = extract_chunk(
+        {"chunk_id": "broken", "text": "Transcript."},
+        OllamaClient(client=fake, max_retries=0),
+        max_gleaning=0,
+        cache_dir=tmp_path,
+    )
+    assert result["entities"] == []
+    assert result["relationships"] == []
+    assert result["low_quality"] is True
+    assert len(fake.arguments) == 3

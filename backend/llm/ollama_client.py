@@ -42,7 +42,11 @@ class OllamaClient:
         kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
-            "options": {"temperature": temperature, "num_predict": num_predict},
+            "options": {
+                "temperature": temperature,
+                "num_predict": num_predict,
+                "num_ctx": config.CTX_TOKENS,
+            },
             "think": False,
         }
         if json_mode:

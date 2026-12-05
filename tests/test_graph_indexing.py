@@ -361,6 +361,39 @@ def test_extraction_progress_logs_calls_and_remaining_estimate(tmp_path, capsys)
     assert "trích xuất còn tối đa 0" in output
 
 
+def test_extraction_refreshes_rows_without_a_matching_cache_key(tmp_path):
+    class Llm:
+        model = "qwen2.5:3b"
+
+        def __init__(self):
+            self.calls = 0
+
+        def chat(self, messages, **kwargs):
+            self.calls += 1
+            return '{"entities": [{"name": "Mới", "type": "luật", "description": "Mới."}], "relationships": []}'
+
+    output_path = tmp_path / "extractions.jsonl"
+    output_path.write_text(
+        '{"chunk_id":"c1","entities":[{"name":"Cũ"}],"relationships":[],"llm_calls":1}\n',
+        encoding="utf-8",
+    )
+    llm = Llm()
+
+    extractions, errors, calls = _extract_all(
+        [{"chunk_id": "c1", "text": "Nội dung mới"}],
+        llm,
+        tmp_path / "cache",
+        output_path,
+        tmp_path / "errors.jsonl",
+        max_gleaning=0,
+    )
+
+    assert errors == 0
+    assert calls == 2
+    assert llm.calls == 1
+    assert extractions["c1"]["entities"][0]["name"] == "Mới"
+
+
 def test_pipeline_resumes_at_last_completed_step_unless_source_changes(capsys):
     state = {
         "steps": {

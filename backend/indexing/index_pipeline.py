@@ -215,15 +215,27 @@ def _extract_all(
     ) + sum(
         int(row.get("llm_calls", 0))
         for chunk_id, row in errors_by_chunk.items()
-        if chunk_id in chunk_ids and chunk_id not in existing
+        if chunk_id in chunk_ids
     )
     for index, chunk in enumerate(chunks, start=1):
         chunk_id = str(chunk["chunk_id"])
-        if chunk_id in existing:
+        cache_key = _cache_key(
+            chunk,
+            str(getattr(llm, "model", llm.__class__.__name__)),
+            "Vietnamese",
+            max_gleaning,
+        )
+        cache_path_for_chunk = cache_dir / f"{cache_key}.json"
+        previous = existing.get(chunk_id, {})
+        if previous.get("cache_key") == cache_key and cache_path_for_chunk.is_file():
             print(f"Trích xuất {index}/{len(chunks)}: bỏ qua {chunk_id}, đã có trạng thái.")
         else:
             print(f"Trích xuất {index}/{len(chunks)}: {chunk_id}")
+            updated.pop(chunk_id, None)
             calls_before = llm.calls
+            previous_calls = int(previous.get("llm_calls", 0)) + int(
+                errors_by_chunk.get(chunk_id, {}).get("llm_calls", 0)
+            )
             try:
                 extracted = extract_chunk(
                     chunk,
@@ -234,11 +246,10 @@ def _extract_all(
             except (RuntimeError, ValueError, OSError) as error:
                 calls_for_chunk = llm.calls - calls_before
                 calls_done += calls_for_chunk
-                previous_error_calls = int(errors_by_chunk.get(chunk_id, {}).get("llm_calls", 0))
                 errors_by_chunk[chunk_id] = {
                     "chunk_id": chunk_id,
                     "error": str(error),
-                    "llm_calls": previous_error_calls + calls_for_chunk,
+                    "llm_calls": previous_calls + calls_for_chunk,
                 }
                 _write_jsonl(error_path, list(errors_by_chunk.values()))
             else:
@@ -247,8 +258,8 @@ def _extract_all(
                 updated[chunk_id] = {
                     "chunk_id": chunk_id,
                     **extracted,
-                    "llm_calls": int(errors_by_chunk.get(chunk_id, {}).get("llm_calls", 0))
-                    + calls_for_chunk,
+                    "llm_calls": previous_calls + calls_for_chunk,
+                    "cache_key": cache_key,
                 }
                 errors_by_chunk.pop(chunk_id, None)
                 _write_jsonl(error_path, list(errors_by_chunk.values()))

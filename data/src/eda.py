@@ -1,5 +1,6 @@
-"""Thống kê và trực quan hóa dữ liệu luật đã tiền xử lý."""
+"""Exploratory statistics and figures for selected podcast transcripts."""
 
+import csv
 import json
 import re
 import unicodedata
@@ -14,235 +15,152 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import config
+from data.src.build_chunks import read_jsonl
+from data.src.tokens import count_tokens
 
-ARTICLE_RE = re.compile(r"Điều\s+\d+[a-z]?\s*\.?", re.IGNORECASE)
-FOOTNOTE_RE = re.compile(r"(?:^|\n)\s*\d+\s+(?:Điều này|Luật số|Khoản \d+)\b", re.IGNORECASE)
-TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
-
-
-def load_articles(path: Path = config.PROCESSED_DIR / "articles.jsonl") -> list[dict[str, Any]]:
-    if not path.is_file():
-        raise FileNotFoundError(f"Chưa có dữ liệu Điều tại {path}. Hãy chạy python -m data.src.preprocess.")
-    with path.open(encoding="utf-8") as file:
-        return [json.loads(line) for line in file if line.strip()]
-
-
-def _read_stopwords(path: Path) -> set[str]:
-    if not path.is_file():
-        raise FileNotFoundError(f"Không tìm thấy danh sách stopword: {path}")
-    return {line.strip().lower() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()}
+WORD_RE = re.compile(r"[^\W_]+(?:['’][^\W_]+)?", re.UNICODE)
+SPEAKER_RE = re.compile(r"^\s*[^:\n]{1,60}:\s+\S", re.MULTILINE)
+STOPWORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "been", "but", "by", "can", "could",
+    "did", "do", "does", "for", "from", "had", "has", "have", "he", "her", "here",
+    "hers", "him", "his", "how", "i", "if", "in", "into", "is", "it", "its", "may",
+    "might", "more", "most", "my", "no", "not", "of", "on", "or", "our", "out",
+    "she", "should", "so", "some", "than", "that", "the", "their", "them", "then",
+    "there", "these", "they", "this", "those", "to", "too", "us", "was", "we",
+    "were", "what", "when", "where", "which", "who", "will", "with", "would", "you",
+    "your",
+}
 
 
-def _keywords(articles: list[dict[str, Any]], stopwords: set[str], limit: int = 30) -> list[dict[str, Any]]:
-    counts: Counter[str] = Counter()
-    for article in articles:
-        tokens = [token.lower() for token in TOKEN_RE.findall(article["text"])]
-        retained = [token for token in tokens if token not in stopwords and len(token) > 1]
-        counts.update(retained)
-        counts.update(f"{left} {right}" for left, right in zip(retained, retained[1:]))
-    return [{"term": term, "count": count} for term, count in counts.most_common(limit)]
-
-
-def calculate_stats(
-    articles: list[dict[str, Any]],
-    chars_per_token: float = config.CHARS_PER_TOKEN,
-    stopwords: set[str] | None = None,
-) -> dict[str, Any]:
-    if chars_per_token <= 0:
-        raise ValueError("CHARS_PER_TOKEN phải lớn hơn 0.")
-    if not articles:
-        raise ValueError("Không có Điều để thống kê.")
-
-    texts = [article.get("text", "") for article in articles]
-    article_lengths = [len(text) for text in texts]
-    clauses = [clause for article in articles for clause in article.get("khoan", [])]
-    point_count = sum(len(clause.get("diem", [])) for clause in clauses)
-    clause_lengths = [len(clause.get("text", "")) for clause in clauses]
-    total_chars = sum(article_lengths)
-    with_clauses = sum(bool(article.get("khoan")) for article in articles)
-    clauses_with_points = sum(bool(clause.get("diem")) for clause in clauses)
-    all_text = "\n".join(texts)
-    nonletters = sum(not unicodedata.category(char).startswith("L") for char in all_text)
-    unusual_articles = [
-        article["dieu"]
-        for article in articles
-        if any(unicodedata.category(char).startswith("C") and not char.isspace() for char in article["text"])
+def calculate_stats(documents: list[dict[str, Any]]) -> dict[str, Any]:
+    if not documents:
+        raise ValueError("No podcast documents to analyze.")
+    lengths = [len(document["text"]) for document in documents]
+    token_counts = [count_tokens(document["text"]) for document in documents]
+    word_counts = [len(WORD_RE.findall(document["text"])) for document in documents]
+    speaker_turn_counts = [len(SPEAKER_RE.findall(document["text"])) for document in documents]
+    all_words = [
+        word.lower()
+        for document in documents
+        for word in WORD_RE.findall(document["text"])
+        if word.lower() not in STOPWORDS and len(word) > 2
     ]
-
-    stats = {
-        "total_chars": total_chars,
-        "estimated_tokens": round(total_chars / chars_per_token),
-        "chars_per_token": chars_per_token,
-        "chapter_count": len({article["chuong"] for article in articles if article.get("chuong")}),
-        "article_count": len(articles),
-        "clause_count": len(clauses),
-        "point_count": point_count,
-        "article_length_chars": {
-            "min": int(min(article_lengths)),
-            "median": float(np.median(article_lengths)),
-            "p90": float(np.percentile(article_lengths, 90)),
-            "max": int(max(article_lengths)),
+    bigrams = [f"{left} {right}" for left, right in zip(all_words, all_words[1:])]
+    frequencies = Counter(all_words)
+    frequencies.update(bigrams)
+    episode_rows = [
+        {
+            "doc_id": document["doc_id"],
+            "title": document["title"],
+            "n_chars": len(document["text"]),
+            "n_words": len(WORD_RE.findall(document["text"])),
+            "n_tokens": count_tokens(document["text"]),
+            "speaker_turns": len(SPEAKER_RE.findall(document["text"])),
+        }
+        for document in documents
+    ]
+    all_text = "\n".join(document["text"] for document in documents)
+    controls = sum(
+        unicodedata.category(char).startswith("C") and not char.isspace()
+        for char in all_text
+    )
+    return {
+        "document_count": len(documents),
+        "total_chars": sum(lengths),
+        "total_words": sum(word_counts),
+        "total_tokens": sum(token_counts),
+        "speaker_turns": sum(speaker_turn_counts),
+        "length_chars": {
+            "min": min(lengths),
+            "median": float(np.median(lengths)),
+            "p90": float(np.percentile(lengths, 90)),
+            "max": max(lengths),
         },
-        "articles_over_1500_chars": sum(length > 1500 for length in article_lengths),
-        "article_lengths": [
-            {"dieu": article["dieu"], "length": len(article.get("text", ""))}
-            for article in articles
+        "episodes": episode_rows,
+        "top_terms": [
+            {"term": term, "count": count}
+            for term, count in frequencies.most_common(30)
         ],
-        "longest_articles": sorted(
-            (
-                {"dieu": article["dieu"], "title": article["title"], "length": len(article.get("text", ""))}
-                for article in articles
-            ),
-            key=lambda item: (-item["length"], item["dieu"]),
-        )[:10],
-        "clauses_per_article": {
-            "counts": [len(article.get("khoan", [])) for article in articles],
-            "articles_with_clauses": with_clauses,
-            "article_ratio_with_clauses": with_clauses / len(articles),
-        },
-        "clause_length_chars": {
-            "min": int(min(clause_lengths, default=0)),
-            "median": float(np.median(clause_lengths)) if clause_lengths else 0,
-            "p90": float(np.percentile(clause_lengths, 90)) if clause_lengths else 0,
-            "max": int(max(clause_lengths, default=0)),
-            "over_400": sum(length > 400 for length in clause_lengths),
-            "over_800": sum(length > 800 for length in clause_lengths),
-            "over_1500": sum(length > 1500 for length in clause_lengths),
-            "count": len(clause_lengths),
-            "ratio_with_points": clauses_with_points / len(clauses) if clauses else 0,
-        },
-        "quality": {
-            "articles_with_unusual_control_chars": unusual_articles,
-            "articles_with_footnote_patterns": [
-                article["dieu"] for article in articles if FOOTNOTE_RE.search(article.get("text", ""))
-            ],
-            "non_letter_character_ratio": nonletters / len(all_text) if all_text else 0,
-        },
-        "keywords": _keywords(articles, stopwords or set()),
+        "control_characters": controls,
     }
-    return stats
+
+
+def render_report(stats: dict[str, Any]) -> str:
+    lines = [
+        "# Podcast corpus EDA",
+        "",
+        "## Corpus overview",
+        "",
+        "| Metric | Value |",
+        "| --- | ---: |",
+        f"| Episodes | {stats['document_count']} |",
+        f"| Characters | {stats['total_chars']:,} |",
+        f"| Words | {stats['total_words']:,} |",
+        f"| cl100k_base tokens | {stats['total_tokens']:,} |",
+        f"| Recognized speaker turns | {stats['speaker_turns']:,} |",
+        "",
+        "## Episode statistics",
+        "",
+        "| Episode | Title | Characters | Words | Tokens | Speaker turns |",
+        "| --- | --- | ---: | ---: | ---: | ---: |",
+    ]
+    lines.extend(
+        f"| {row['doc_id']} | {row['title']} | {row['n_chars']:,} | "
+        f"{row['n_words']:,} | {row['n_tokens']:,} | {row['speaker_turns']:,} |"
+        for row in stats["episodes"]
+    )
+    lines.extend(
+        [
+            "",
+            "## Length distribution",
+            "",
+            f"Characters per episode range from {stats['length_chars']['min']:,} "
+            f"to {stats['length_chars']['max']:,}; median "
+            f"{stats['length_chars']['median']:,.1f}, p90 {stats['length_chars']['p90']:,.1f}.",
+            "",
+            "## Frequent terms",
+            "",
+            "| Term | Count |",
+            "| --- | ---: |",
+        ]
+    )
+    lines.extend(f"| {item['term']} | {item['count']} |" for item in stats["top_terms"])
+    lines.extend(["", f"Non-whitespace control characters after cleaning: {stats['control_characters']}.", ""])
+    return "\n".join(lines)
 
 
 def _write_figures(stats: dict[str, Any], figure_dir: Path) -> None:
     figure_dir.mkdir(parents=True, exist_ok=True)
-    lengths = [item["length"] for item in stats["article_lengths"]]
-    plt.figure(figsize=(8, 4))
-    plt.hist(lengths, bins=15, color="#386cb0", edgecolor="white")
-    plt.xlabel("Article length (characters)")
-    plt.ylabel("Number of articles")
-    plt.tight_layout()
-    plt.savefig(figure_dir / "article_lengths.png", dpi=150)
-    plt.close()
-
-    plt.figure(figsize=(8, 4))
-    plt.hist(stats["clauses_per_article"]["counts"], bins=range(0, max(stats["clauses_per_article"]["counts"]) + 2), color="#7fc97f", edgecolor="white")
-    plt.xlabel("Clauses per article")
-    plt.ylabel("Number of articles")
-    plt.tight_layout()
-    plt.savefig(figure_dir / "clauses_per_article.png", dpi=150)
-    plt.close()
-
-    keywords = stats["keywords"][:20]
-    plt.figure(figsize=(10, 6))
-    plt.barh([item["term"] for item in reversed(keywords)], [item["count"] for item in reversed(keywords)], color="#fdc086")
-    plt.xlabel("Frequency")
-    plt.tight_layout()
-    plt.savefig(figure_dir / "keyword_frequency.png", dpi=150)
-    plt.close()
-
-
-def _percent(value: float) -> str:
-    return f"{value * 100:.1f}%"
-
-
-def render_report(stats: dict[str, Any]) -> str:
-    length = stats["article_length_chars"]
-    clauses = stats["clause_length_chars"]
-    lines = [
-        "# Báo cáo EDA",
-        "",
-        "## Quy mô dữ liệu",
-        "",
-        "| Chỉ số | Giá trị |",
-        "| --- | ---: |",
-        f"| Tổng ký tự trong nội dung Điều | {stats['total_chars']:,} |",
-        f"| Token ước lượng, {stats['chars_per_token']} ký tự/token | {stats['estimated_tokens']:,} |",
-        f"| Số Chương | {stats['chapter_count']} |",
-        f"| Số Điều | {stats['article_count']} |",
-        f"| Số khoản | {stats['clause_count']} |",
-        f"| Số điểm | {stats['point_count']} |",
-        "",
-        "## Độ dài Điều",
-        "",
-        f"Nhỏ nhất {length['min']} ký tự, trung vị {length['median']:.1f}, "
-        f"phân vị 90 là {length['p90']:.1f}, lớn nhất {length['max']}.",
-        "",
-        "| Điều dài nhất | Tên Điều | Ký tự |",
-        "| --- | --- | ---: |",
-    ]
-    lines.extend(
-        f"| {article['dieu']} | {article['title']} | {article['length']} |"
-        for article in stats["longest_articles"]
-    )
-    lines.extend(
-        [
-            "",
-            "## Khoản và điểm",
-            "",
-            f"Điều có khoản: {stats['clauses_per_article']['articles_with_clauses']} "
-            f"({ _percent(stats['clauses_per_article']['article_ratio_with_clauses']) }).",
-            f"Khoản có điểm: {_percent(clauses['ratio_with_points'])}.",
-            "",
-            "| Ngưỡng độ dài khoản | Số khoản vượt ngưỡng |",
-            "| --- | ---: |",
-            f"| 400 ký tự | {clauses['over_400']} |",
-            f"| 800 ký tự | {clauses['over_800']} |",
-            f"| 1500 ký tự | {clauses['over_1500']} |",
-            "",
-            "## Từ khóa phổ biến",
-            "",
-            "| Từ hoặc cụm từ | Tần suất |",
-            "| --- | ---: |",
-        ]
-    )
-    lines.extend(f"| {item['term']} | {item['count']} |" for item in stats["keywords"])
-    lines.extend(
-        [
-            "",
-            "## Chất lượng dữ liệu",
-            "",
-            f"Số Điều còn ký tự điều khiển lạ: {len(stats['quality']['articles_with_unusual_control_chars'])}.",
-            f"Số Điều còn mẫu chú thích: {len(stats['quality']['articles_with_footnote_patterns'])}.",
-            f"Tỷ lệ ký tự không phải chữ: {_percent(stats['quality']['non_letter_character_ratio'])}.",
-            "",
-            "## Nhận xét",
-            "",
-            f"{_percent(stats['articles_over_1500_chars'] / stats['article_count'])} số Điều dài hơn 1500 ký tự. "
-            + (
-                "Các Điều dài này cần được chia theo khoản."
-                if stats["articles_over_1500_chars"]
-                else "Không có Điều nào dài hơn 1500 ký tự theo ngưỡng đã đặt."
-            ),
-            f"Trong {stats['clause_count']} khoản, có {clauses['over_800']} khoản dài hơn 800 ký tự; "
-            + (
-                "nên kiểm tra khả năng chia nhỏ theo điểm."
-                if clauses["over_800"]
-                else "không có khoản nào vượt 800 ký tự."
-            ),
-        ]
-    )
-    return "\n".join(lines) + "\n"
+    rows = stats["episodes"]
+    for field, filename, label, color in (
+        ("n_chars", "episode_lengths.png", "Characters per episode", "#386cb0"),
+        ("n_tokens", "episode_tokens.png", "Tokens per episode", "#7fc97f"),
+        ("speaker_turns", "speaker_turns.png", "Recognized speaker turns", "#fdc086"),
+    ):
+        plt.figure(figsize=(9, 4))
+        plt.bar([row["doc_id"] for row in rows], [row[field] for row in rows], color=color)
+        plt.xlabel("Episode")
+        plt.ylabel(label)
+        plt.xticks(rotation=45, ha="right")
+        plt.tight_layout()
+        plt.savefig(figure_dir / filename, dpi=150)
+        plt.close()
 
 
 def run_eda(
-    articles_path: Path = config.PROCESSED_DIR / "articles.jsonl",
+    documents_path: Path = config.PROCESSED_DIR / "documents.jsonl",
     output_dir: Path = config.EDA_DIR,
 ) -> dict[str, Any]:
-    articles = load_articles(articles_path)
-    stopwords = _read_stopwords(Path(__file__).with_name("vietnamese_stopwords.txt"))
-    stats = calculate_stats(articles, stopwords=stopwords)
+    documents = read_jsonl(documents_path)
+    stats = calculate_stats(documents)
     output_dir.mkdir(parents=True, exist_ok=True)
-    (output_dir / "eda_stats.json").write_text(json.dumps(stats, ensure_ascii=False, indent=2), encoding="utf-8")
+    with (output_dir / "episodes.csv").open("w", newline="", encoding="utf-8-sig") as file:
+        writer = csv.DictWriter(file, fieldnames=list(stats["episodes"][0]))
+        writer.writeheader()
+        writer.writerows(stats["episodes"])
+    (output_dir / "eda_stats.json").write_text(
+        json.dumps(stats, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     (output_dir / "eda_report.md").write_text(render_report(stats), encoding="utf-8")
     _write_figures(stats, output_dir / "figures")
     return stats
@@ -250,7 +168,10 @@ def run_eda(
 
 def main() -> None:
     stats = run_eda()
-    print(f"Đã sinh thống kê cho {stats['article_count']} Điều tại {config.EDA_DIR}.")
+    print(
+        f"EDA: {stats['document_count']} episodes, {stats['total_words']} words, "
+        f"{stats['total_tokens']} tokens; report saved to {config.EDA_DIR}."
+    )
 
 
 if __name__ == "__main__":

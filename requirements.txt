@@ -10,8 +10,8 @@ scipy>=1.13
 tqdm>=4.66
 tabulate>=0.9
 
-# ---- Data: đọc PDF, EDA, vẽ biểu đồ ----
-pymupdf>=1.24
+# ---- Data: đọc JSON, đếm token, EDA, vẽ biểu đồ ----
+tiktoken>=0.7
 matplotlib>=3.9
 
 # ---- Backend: mô hình local, đồ thị, cơ sở dữ liệu ----

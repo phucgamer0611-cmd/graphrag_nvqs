@@ -1,4 +1,4 @@
-"""Ghi chunk chính thức và phiên bản ước lượng theo token cố định."""
+"""Write normal and paper600 podcast chunk datasets."""
 
 import argparse
 import json
@@ -6,116 +6,99 @@ from pathlib import Path
 from typing import Any
 
 import config
-from data.src.chunking import Chunk, build_chunks
+from data.src.chunking import Chunk, chunk_document
 
 
-def build_paper_chunks(
-    articles: list[dict[str, Any]],
-    tokens: int = 600,
-    overlap: int = 100,
-) -> list[Chunk]:
-    if tokens < 1 or overlap < 0 or overlap >= tokens:
-        raise ValueError("Cần tokens > overlap >= 0.")
-    target_chars = max(1, round(tokens * config.CHARS_PER_TOKEN))
-    overlap_chars = round(overlap * config.CHARS_PER_TOKEN)
-    chunks = []
-    for article in articles:
-        text = article.get("text", "").strip()
-        if not text:
-            continue
-        words = text.split()
-        start = 0
-        part = 0
-        while start < len(words):
-            header = f"Điều {article['dieu']}. {article.get('title', '')}\n" if part > 0 else ""
-            body_limit = max(1, target_chars - len(header))
-            end = start
-            body = ""
-            while end < len(words):
-                proposed = f"{body} {words[end]}".strip()
-                if body and len(proposed) > body_limit:
-                    break
-                body = proposed
-                end += 1
-                if len(body) >= body_limit:
-                    break
-            if end == start:
-                body = words[start]
-                end += 1
-            part += 1
-            rendered = header + body
-            part_id = f"d{int(article['dieu']):03d}-paper-p{part}"
-            chunks.append(
-                Chunk(
-                    chunk_id=part_id,
-                    dieu=str(article["dieu"]),
-                    title=article.get("title", ""),
-                    chuong=article.get("chuong", ""),
-                    khoan="",
-                    part=part,
-                    text=rendered,
-                    n_chars=len(rendered),
-                    n_tokens_est=round(len(rendered) / config.CHARS_PER_TOKEN),
-                )
-            )
-            if end >= len(words):
-                break
-            next_start = end
-            retained_chars = 0
-            while next_start > start and retained_chars < overlap_chars:
-                next_start -= 1
-                retained_chars += len(words[next_start]) + 1
-            start = max(start + 1, next_start)
-    return chunks
-
-
-def _read_articles(path: Path) -> list[dict[str, Any]]:
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
-        raise FileNotFoundError(f"Chưa có dữ liệu Điều tại {path}. Hãy chạy python -m data.src.preprocess.")
+        raise FileNotFoundError(f"Missing input file: {path}")
     with path.open(encoding="utf-8") as file:
         return [json.loads(line) for line in file if line.strip()]
 
 
-def _write_chunks(chunks: list[Chunk], path: Path) -> None:
+def write_chunks(chunks: list[Chunk], path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as file:
         for chunk in chunks:
             file.write(json.dumps(chunk.to_dict(), ensure_ascii=False) + "\n")
 
 
-def build_official_chunks(
-    max_chars: int | None = None,
-    articles_path: Path = config.PROCESSED_DIR / "articles.jsonl",
-    selection_path: Path = config.CHUNK_EVAL_DIR / "selection.json",
-    output_path: Path = config.PROCESSED_DIR / "chunks.jsonl",
-    paper_tokens: int | None = None,
-    overlap: int = 100,
+def build_chunks(
+    documents: list[dict[str, Any]],
+    size_tokens: int,
+    overlap_tokens: int,
 ) -> list[Chunk]:
-    articles = _read_articles(articles_path)
-    if max_chars is None:
-        if not selection_path.is_file():
-            raise FileNotFoundError(
-                f"Chưa có {selection_path}. Hãy chạy đánh giá chunk size hoặc truyền --max-chars."
-            )
-        selection = json.loads(selection_path.read_text(encoding="utf-8"))
-        max_chars = int(selection["chunk_size"])
-    chunks = build_chunks(articles, max_chars)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    _write_chunks(chunks, output_path)
+    return [
+        chunk
+        for document in documents
+        for chunk in chunk_document(document, size_tokens, overlap_tokens)
+    ]
+
+
+def _selection_size(selection_path: Path) -> int:
+    if not selection_path.is_file():
+        raise FileNotFoundError(f"Missing chunk size selection: {selection_path}")
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    size = int(selection["chunk_size"])
+    if size < 1:
+        raise ValueError("Selected chunk size must be positive.")
+    return size
+
+
+def build_outputs(
+    *,
+    size_tokens: int | None = None,
+    paper_tokens: int | None = None,
+    overlap_tokens: int = 100,
+    documents_path: Path = config.PROCESSED_DIR / "documents.jsonl",
+    selection_path: Path = config.CHUNK_EVAL_DIR / "selection.json",
+    output_dir: Path = config.PROCESSED_DIR,
+) -> dict[str, list[Chunk]]:
+    documents = read_jsonl(documents_path)
+    results: dict[str, list[Chunk]] = {}
+    if size_tokens is not None:
+        chunks = build_chunks(documents, size_tokens, overlap_tokens)
+        write_chunks(chunks, output_dir / "chunks.jsonl")
+        results["chunks.jsonl"] = chunks
+    elif selection_path.is_file():
+        selected_size = _selection_size(selection_path)
+        chunks = build_chunks(documents, selected_size, round(selected_size * 0.15))
+        write_chunks(chunks, output_dir / "chunks.jsonl")
+        results["chunks.jsonl"] = chunks
+
     if paper_tokens is not None:
-        paper_chunks = build_paper_chunks(articles, paper_tokens, overlap)
-        _write_chunks(paper_chunks, output_path.with_name(f"chunks_paper{paper_tokens}.jsonl"))
-    return chunks
+        paper_chunks = build_chunks(documents, paper_tokens, overlap_tokens)
+        write_chunks(paper_chunks, output_dir / f"chunks_paper{paper_tokens}.jsonl")
+        results[f"chunks_paper{paper_tokens}.jsonl"] = paper_chunks
+    if not results:
+        raise ValueError("Provide --size, --tokens, or a valid chunk size selection.")
+    return results
+
+
+def _print_stats(name: str, chunks: list[Chunk]) -> None:
+    lengths = [len(chunk.text) for chunk in chunks]
+    average = sum(lengths) / len(lengths) if lengths else 0
+    maximum = max(lengths, default=0)
+    tokens = sum(chunk.n_tokens for chunk in chunks)
+    print(
+        f"{name}: {len(chunks)} chunks, {tokens} tokens, "
+        f"average {average:.1f} chars, maximum {maximum} chars."
+    )
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Tạo chunk chính thức theo kích thước đã chọn.")
-    parser.add_argument("--max-chars", type=int)
-    parser.add_argument("--tokens", type=int)
+    parser = argparse.ArgumentParser(description="Build normal and paper600 chunks.")
+    parser.add_argument("--size", type=int, help="Override the selected normal chunk size in tokens.")
+    parser.add_argument("--tokens", type=int, help="Also write a paper-sized chunk file.")
     parser.add_argument("--overlap", type=int, default=100)
     args = parser.parse_args()
-    chunks = build_official_chunks(args.max_chars, paper_tokens=args.tokens, overlap=args.overlap)
-    average = sum(chunk.n_chars for chunk in chunks) / len(chunks) if chunks else 0
-    print(f"Đã ghi {len(chunks)} chunk. Độ dài trung bình {average:.1f}, lớn nhất {max(c.n_chars for c in chunks)}.")
+    outputs = build_outputs(
+        size_tokens=args.size,
+        paper_tokens=args.tokens,
+        overlap_tokens=args.overlap,
+    )
+    for name, chunks in outputs.items():
+        _print_stats(name, chunks)
 
 
 if __name__ == "__main__":

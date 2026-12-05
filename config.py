@@ -14,16 +14,19 @@ def _project_path(variable: str, default: str) -> Path:
     return value if value.is_absolute() else ROOT_DIR / value
 
 
-RAW_PDF = _project_path("RAW_PDF", "data/raw/nvqs.pdf")
+RAW_DATA_DIR = _project_path("RAW_DATA_DIR", "data/raw/podcast")
 PROCESSED_DIR = _project_path("PROCESSED_DIR", "data/processed")
 EDA_DIR = _project_path("EDA_DIR", "data/eda")
 CHUNK_EVAL_DIR = _project_path("CHUNK_EVAL_DIR", "data/chunk_eval")
 VECTOR_CACHE_DIR = _project_path("VECTOR_CACHE_DIR", "data/processed/vector_cache")
+DEFAULT_EPISODES = int(os.getenv("DEFAULT_EPISODES", "5"))
+MAX_CHUNKS = int(os.getenv("MAX_CHUNKS", "300"))
+DATA_SEED = int(os.getenv("DATA_SEED", "42"))
 
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
 GENERATION_MODEL = os.getenv("GENERATION_MODEL", "qwen2.5:3b")
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "bge-m3")
-CHARS_PER_TOKEN = float(os.getenv("CHARS_PER_TOKEN", "2.3"))
+CHARS_PER_TOKEN = float(os.getenv("CHARS_PER_TOKEN", "4.0"))
 USE_FAKE_SERVICE = os.getenv("USE_FAKE_SERVICE", "0") == "1"
 NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
 NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")

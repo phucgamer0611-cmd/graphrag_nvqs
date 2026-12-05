@@ -1,33 +1,36 @@
-from data.src.preprocess import clean_text, parse_articles
+import json
+
+from data.src.preprocess import clean_text, preprocess
 
 
-def test_clean_text_removes_page_numbers_footnotes_and_markers():
-    cleaned, log = clean_text(
-        [
-            "1\nĐiều 1. Nội dung1.\n1 Điều này được sửa đổi theo Luật số 2.\nDòng chú thích tiếp",
-            "2\nĐiều 2. Văn bản.",
-        ]
+def test_clean_text_preserves_speaker_labels_and_normalizes_whitespace_and_quotes():
+    text = "Host:\u00a0 “Hello”\r\n\r\n\r\nGuest:\tIt’s fine.\x00"
+
+    cleaned, removed = clean_text(text)
+
+    assert cleaned == 'Host: "Hello"\n\nGuest: It\'s fine.'
+    assert removed == 1
+
+
+def test_preprocess_updates_document_counts_and_writes_log(tmp_path):
+    source = tmp_path / "documents.jsonl"
+    source.write_text(
+        json.dumps(
+            {
+                "doc_id": "ep_001",
+                "title": "Example",
+                "text": "Host:  Hello.\n\n\nGuest: Welcome.",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
     )
-    assert "Điều 1. Nội dung." in cleaned
-    assert "Điều 2. Văn bản." in cleaned
-    assert "Dòng chú thích" not in cleaned
-    assert log["footnote_lines_removed"] == 2
-    assert log["footnote_marker_positions_removed"] == 1
+    output = tmp_path / "processed"
 
+    result = preprocess(source, output)
 
-def test_parse_articles_extracts_chapter_clauses_and_points():
-    articles, warnings = parse_articles(
-        "Chương I\nQuy định chung\nĐiều 1. Phạm vi\n"
-        "Mở đầu.\n1. Khoản thứ nhất.\na) Điểm thứ nhất.\n"
-        "Điều 2. Đối tượng\nNội dung."
-    )
-    assert warnings == []
-    assert articles[0]["chuong"] == "I Quy định chung"
-    assert articles[0]["khoan"][0]["so"] == "1"
-    assert articles[0]["khoan"][0]["diem"][0]["so"] == "a"
-    assert articles[1]["khoan"] == []
-
-
-def test_parse_articles_reports_number_gaps_and_empty_articles():
-    _, warnings = parse_articles("Điều 1. Một\nĐiều 3. Ba\n")
-    assert "Nhảy số Điều từ 1 đến 3" in warnings
+    saved = json.loads((output / "documents.jsonl").read_text(encoding="utf-8"))
+    assert saved["text"] == "Host: Hello.\n\nGuest: Welcome."
+    assert saved["n_chars"] == len(saved["text"])
+    assert result["document_count"] == 1
+    assert json.loads((output / "preprocess_log.json").read_text())["blank_lines_removed"] == 1

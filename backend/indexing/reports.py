@@ -6,7 +6,7 @@ from typing import Any
 
 import config
 from backend.graph.neo4j_client import Neo4jClient
-from backend.llm.prompts import community_report_messages
+from backend.llm.prompts import community_report_messages, community_report_repair_messages
 
 
 def _estimated_tokens(text: str, chars_per_token: float) -> int:
@@ -77,8 +77,8 @@ def validate_community_report(value: dict[str, Any]) -> dict[str, Any]:
     findings = value.get("findings")
     if not title or not summary:
         raise ValueError("Báo cáo cộng đồng cần title và summary.")
-    if not isinstance(findings, list) or not 3 <= len(findings) <= 5:
-        raise ValueError("Báo cáo cộng đồng cần từ 3 đến 5 finding.")
+    if not isinstance(findings, list) or not 1 <= len(findings) <= 5:
+        raise ValueError("Báo cáo cộng đồng cần từ 1 đến 5 finding.")
     try:
         rating = float(value.get("rating"))
     except (TypeError, ValueError) as error:
@@ -99,6 +99,47 @@ def validate_community_report(value: dict[str, Any]) -> dict[str, Any]:
         "summary": summary,
         "rating": rating,
         "findings": normalized_findings,
+        "low_quality": False,
+    }
+
+
+def _low_quality_report(
+    value: dict[str, Any],
+    community_id: str,
+    context: str,
+) -> dict[str, Any]:
+    title = str(value.get("title", "")).strip() or f"Cộng đồng {community_id}"
+    summary = str(value.get("summary", "")).strip() or (
+        "Không tạo được báo cáo hợp lệ sau hai lần thử sửa định dạng."
+    )
+    try:
+        rating = float(value.get("rating"))
+    except (TypeError, ValueError):
+        rating = 0.0
+    if not 0 <= rating <= 10:
+        rating = 0.0
+
+    raw_findings = value.get("findings")
+    findings = []
+    if isinstance(raw_findings, list):
+        for finding in raw_findings:
+            if not isinstance(finding, dict):
+                continue
+            finding_summary = str(finding.get("summary", "")).strip()
+            explanation = str(finding.get("explanation", "")).strip()
+            if finding_summary and explanation:
+                findings.append({"summary": finding_summary, "explanation": explanation})
+            if len(findings) == 5:
+                break
+
+    if not str(value.get("summary", "")).strip() and context:
+        summary += f" Ngữ cảnh: {context[:500]}"
+    return {
+        "title": title,
+        "summary": summary,
+        "rating": rating,
+        "findings": findings,
+        "low_quality": True,
     }
 
 
@@ -114,15 +155,20 @@ def generate_community_reports(
         "community.level AS level, community.title AS title, community.summary AS summary "
         "ORDER BY community.level DESC, community.community_id"
     )
+    has_multiple_levels = len({community["level"] for community in communities}) >= 2
     reports = []
+    low_quality_count = 0
     for position, community in enumerate(communities, start=1):
         community_id = community["community_id"]
         if community.get("summary") and community.get("title"):
+            low_quality = bool(community.get("low_quality", False))
+            low_quality_count += int(low_quality)
             reports.append(
                 {
                     "community_id": community_id,
                     "level": community["level"],
                     "tokens": _estimated_tokens(str(community["summary"]), chars_per_token),
+                    "low_quality": low_quality,
                 }
             )
             continue
@@ -146,10 +192,14 @@ def generate_community_reports(
             if entity_keys
             else []
         )
-        children = client.read_only_query(
-            "MATCH (child:Community)-[:CHILD_OF]->(:Community {community_id: $community_id}) "
-            "RETURN child.title AS title, child.summary AS summary ORDER BY child.community_id",
-            {"community_id": community_id},
+        children = (
+            client.read_only_query(
+                "MATCH (child:Community)-[:CHILD_OF]->(:Community {community_id: $community_id}) "
+                "RETURN child.title AS title, child.summary AS summary ORDER BY child.community_id",
+                {"community_id": community_id},
+            )
+            if has_multiple_levels
+            else []
         )
         context, _ = fit_community_context(
             entities,
@@ -158,37 +208,63 @@ def generate_community_reports(
             ctx_tokens=ctx_tokens,
             chars_per_token=chars_per_token,
         )
-        raw = llm.chat(
-            community_report_messages(context),
-            json_mode=True,
-            temperature=0.1,
-            num_predict=1536,
-        )
         from backend.indexing.extract import parse_json_object
 
-        report = validate_community_report(parse_json_object(raw))
+        messages = community_report_messages(context)
+        candidate: dict[str, Any] = {}
+        report: dict[str, Any] | None = None
+        last_error: ValueError | None = None
+        for attempt in range(3):
+            raw = llm.chat(
+                messages,
+                json_mode=True,
+                temperature=0.1,
+                num_predict=1536,
+            )
+            try:
+                candidate = parse_json_object(raw)
+                report = validate_community_report(candidate)
+                break
+            except ValueError as error:
+                last_error = error
+                if attempt < 2:
+                    messages = community_report_repair_messages(context, raw, str(error))
+                else:
+                    report = _low_quality_report(candidate, community_id, context)
+                    print(
+                        f"Cộng đồng {community_id}: vẫn không đủ định dạng sau 2 lần sửa; "
+                        f"lưu báo cáo low_quality=true ({last_error})."
+                    )
+        if report is None:
+            raise RuntimeError(f"Không tạo được báo cáo cho cộng đồng {community_id}.")
+
         findings_json = json.dumps(report["findings"], ensure_ascii=False)
         client.write_query(
             "MATCH (community:Community {community_id: $community_id}) "
             "SET community.title = $title, community.summary = $summary, "
-            "community.rating = $rating, community.findings_json = $findings_json",
+            "community.rating = $rating, community.findings_json = $findings_json, "
+            "community.low_quality = $low_quality",
             {
                 "community_id": community_id,
                 "title": report["title"],
                 "summary": report["summary"],
                 "rating": report["rating"],
                 "findings_json": findings_json,
+                "low_quality": report["low_quality"],
             },
         )
+        low_quality_count += int(report["low_quality"])
         reports.append(
             {
                 "community_id": community_id,
                 "level": community["level"],
                 "tokens": _estimated_tokens(report["summary"] + findings_json, chars_per_token),
+                "low_quality": report["low_quality"],
             }
         )
     return {
         "report_count": len(reports),
+        "low_quality_report_count": low_quality_count,
         "report_tokens_by_level": {
             str(level): sum(item["tokens"] for item in reports if item["level"] == level)
             for level in sorted({item["level"] for item in reports})

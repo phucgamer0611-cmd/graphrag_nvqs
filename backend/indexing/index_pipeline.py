@@ -18,6 +18,7 @@ from data.src.embeddings import OllamaEmbedder
 
 STEPS = ("chunks", "extract", "graph", "communities", "reports")
 ESTIMATED_ENTITIES_PER_CHUNK = 10
+COMMUNITY_REPORT_RETRIES = 2
 
 
 def load_chunks(chunk_mode: str = config.GRAPH_CHUNKS) -> list[dict[str, Any]]:
@@ -116,17 +117,23 @@ def estimate_llm_calls(
             if cache_path.exists()
             else 0
         )
-        report_calls = max(
+        estimated_communities = max(
             1,
             estimated_entity_count + uncached * ESTIMATED_ENTITIES_PER_CHUNK,
         )
+        report_calls = estimated_communities
+        report_call_upper_bound = report_calls * (COMMUNITY_REPORT_RETRIES + 1)
     else:
         report_calls = 0
+        report_call_upper_bound = 0
+    extraction_call_upper_bound = extraction_calls
     return {
         "chunks_to_extract": uncached,
-        "extraction_call_upper_bound": extraction_calls,
+        "extraction_call_upper_bound": extraction_call_upper_bound,
         "estimated_report_calls": report_calls,
         "estimated_total_calls": extraction_calls + report_calls,
+        "report_call_upper_bound": report_call_upper_bound,
+        "llm_call_upper_bound": extraction_call_upper_bound + report_call_upper_bound,
     }
 
 
@@ -265,10 +272,11 @@ def run_pipeline(
     print(
         "Ước lượng lượt gọi LLM trước khi chạy: "
         f"trích xuất tối đa {estimate['extraction_call_upper_bound']}, "
-        f"tóm tắt cộng đồng khoảng {estimate['estimated_report_calls']}, "
-        f"tổng khoảng {estimate['estimated_total_calls']}."
+        f"tóm tắt cộng đồng khoảng {estimate['estimated_report_calls']} lần nếu hợp lệ ngay "
+        f"(tối đa khoảng {estimate['report_call_upper_bound']} nếu cần 2 lần sửa), "
+        f"tổng khoảng {estimate['estimated_total_calls']}-{estimate['llm_call_upper_bound']}."
     )
-    if estimate["estimated_total_calls"] > 200 and not yes:
+    if estimate["llm_call_upper_bound"] > 200 and not yes and not estimate_only:
         raise ValueError(
             "Ước lượng vượt 200 lượt gọi LLM. Xem ước lượng rồi chạy lại với --yes để xác nhận."
         )

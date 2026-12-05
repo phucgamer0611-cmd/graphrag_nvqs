@@ -5,11 +5,16 @@ from backend.indexing.build_graph import merge_extractions, write_graph
 from backend.indexing.communities import (
     Community,
     build_communities,
+    communities_at_level,
     detect_communities,
     project_communities_at_level,
 )
 from backend.indexing.index_pipeline import estimate_llm_calls, run_pipeline
-from backend.indexing.reports import fit_community_context, validate_community_report
+from backend.indexing.reports import (
+    fit_community_context,
+    generate_community_reports,
+    validate_community_report,
+)
 
 
 def test_merge_extractions_deduplicates_entities_and_sums_relationships():
@@ -160,17 +165,118 @@ def test_community_report_context_obeys_budget_and_report_schema():
             "title": "Tuyển chọn",
             "summary": "Mô tả dựa trên luật.",
             "rating": 7,
-            "findings": [
-                {"summary": f"Ý {index}", "explanation": "Có nguồn."}
-                for index in range(3)
-            ],
+            "findings": [{"summary": "Ý 1", "explanation": "Có nguồn."}],
         }
     )
     assert report["rating"] == 7
-    with pytest.raises(ValueError, match="3 đến 5"):
+    assert report["low_quality"] is False
+    with pytest.raises(ValueError, match="1 đến 5"):
         validate_community_report(
             {"title": "T", "summary": "S", "rating": 2, "findings": []}
         )
+    with pytest.raises(ValueError, match="1 đến 5"):
+        validate_community_report(
+            {
+                "title": "T",
+                "summary": "S",
+                "rating": 2,
+                "findings": [
+                    {"summary": str(index), "explanation": "Có nguồn."}
+                    for index in range(6)
+                ],
+            }
+        )
+
+
+class _ReportClient:
+    def __init__(self, communities=None):
+        self.communities = communities or [{"community_id": "c1", "level": 0, "title": "", "summary": ""}]
+        self.queries = []
+        self.writes = []
+
+    def read_only_query(self, query, params=None):
+        self.queries.append(query)
+        if "RETURN community.community_id AS community_id" in query:
+            return self.communities
+        if "entity.key AS key" in query:
+            return [{"key": "entity-1", "name": "Entity", "type": "luật", "description": "Dữ kiện"}]
+        if "source.key AS source_key" in query:
+            return []
+        if "CHILD_OF" in query:
+            return []
+        return []
+
+    def write_query(self, query, params=None):
+        self.writes.append((query, params))
+        return []
+
+
+class _ReportLlm:
+    def __init__(self, responses):
+        self.responses = iter(responses)
+        self.messages = []
+
+    def chat(self, messages, **kwargs):
+        self.messages.append(messages)
+        return next(self.responses)
+
+
+def _report_json(findings):
+    import json
+
+    return json.dumps(
+        {"title": "Cộng đồng", "summary": "Tóm tắt", "rating": 5, "findings": findings},
+        ensure_ascii=False,
+    )
+
+
+def test_community_report_retries_invalid_findings_then_accepts_one():
+    client = _ReportClient()
+    llm = _ReportLlm(
+        [
+            _report_json([]),
+            _report_json([{"summary": "Ý chính", "explanation": "Có căn cứ."}]),
+        ]
+    )
+
+    result = generate_community_reports(client, llm)
+
+    assert len(llm.messages) == 2
+    assert "Sửa câu trả lời" in llm.messages[1][0]["content"]
+    assert result["low_quality_report_count"] == 0
+    assert client.writes[0][1]["low_quality"] is False
+    assert not any("CHILD_OF" in query for query in client.queries)
+
+
+def test_community_report_falls_back_after_two_format_retries():
+    client = _ReportClient()
+    llm = _ReportLlm([_report_json([]), _report_json([]), _report_json([])])
+
+    result = generate_community_reports(client, llm)
+
+    assert len(llm.messages) == 3
+    assert result["low_quality_report_count"] == 1
+    assert client.writes[0][1]["findings_json"] == "[]"
+    assert client.writes[0][1]["low_quality"] is True
+    assert "community.low_quality = $low_quality" in client.writes[0][0]
+
+
+def test_communities_at_level_skips_child_relationship_query_for_single_level():
+    class Client:
+        def __init__(self):
+            self.queries = []
+
+        def read_only_query(self, query, params=None):
+            self.queries.append(query)
+            if "count(DISTINCT community.level)" in query:
+                return [{"level_count": 1}]
+            return [{"community_id": "c1", "level": 0}]
+
+    client = Client()
+    communities_at_level(client, 1)
+
+    assert len(client.queries) == 2
+    assert all("CHILD_OF" not in query for query in client.queries)
 
 
 def test_estimator_counts_uncached_chunks_and_honors_resume_step(tmp_path):
@@ -179,6 +285,8 @@ def test_estimator_counts_uncached_chunks_and_honors_resume_step(tmp_path):
     assert empty["extraction_call_upper_bound"] == 2
     assert empty["estimated_report_calls"] == 10
     assert empty["estimated_total_calls"] == 12
+    assert empty["report_call_upper_bound"] == 30
+    assert empty["llm_call_upper_bound"] == 32
     resumed = estimate_llm_calls(chunks, from_step="reports", cache_dir=tmp_path)
     assert resumed["extraction_call_upper_bound"] == 0
 
@@ -200,7 +308,18 @@ def test_pipeline_requires_confirmation_above_two_hundred_calls(monkeypatch):
         lambda: [{"chunk_id": str(index), "text": "Nội dung"} for index in range(100)],
     )
     with pytest.raises(ValueError, match="vượt 200"):
-        run_pipeline(estimate_only=True)
+        run_pipeline(estimate_only=False)
+
+
+def test_estimate_only_does_not_require_confirmation_for_large_runs(monkeypatch):
+    monkeypatch.setattr(
+        "backend.indexing.index_pipeline.load_chunks",
+        lambda: [{"chunk_id": str(index), "text": "Nội dung"} for index in range(100)],
+    )
+
+    estimate = run_pipeline(estimate_only=True)
+
+    assert estimate["estimate"]["llm_call_upper_bound"] > 200
 
 
 def test_resume_from_later_step_requires_previous_extraction_files(tmp_path, monkeypatch):

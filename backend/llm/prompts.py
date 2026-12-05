@@ -101,9 +101,36 @@ def community_report_messages(context: str, language: str = "Vietnamese") -> lis
             "role": "system",
             "content": (
                 "Tóm tắt dữ liệu đồ thị trong một JSON object có title, summary, rating, findings. "
-                "rating từ 0 đến 10. findings gồm 3 đến 5 mục, mỗi mục có summary và explanation. "
+                "rating từ 0 đến 10. findings gồm 1 đến 5 mục, mỗi mục có summary và explanation. "
                 f"Viết bằng {language}; chỉ dùng thực thể, quan hệ và văn bản nguồn được cung cấp."
             ),
         },
         {"role": "user", "content": context},
+    ]
+
+
+def community_report_repair_messages(
+    context: str,
+    previous_response: str,
+    validation_error: str,
+    language: str = "Vietnamese",
+) -> list[dict[str, str]]:
+    return [
+        {
+            "role": "system",
+            "content": (
+                "Sửa câu trả lời thành đúng một JSON object có title, summary, rating, findings. "
+                "rating phải từ 0 đến 10; findings phải là 1 đến 5 object, mỗi object có summary "
+                "và explanation không rỗng. Giữ nguyên các thông tin được hỗ trợ, không bịa thêm. "
+                f"Viết bằng {language}; chỉ xuất JSON, không thêm markdown hay lời giải thích."
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"Ngữ cảnh gốc:\n{context}\n\n"
+                f"Lỗi định dạng cần sửa: {validation_error}\n\n"
+                f"Câu trả lời cần sửa:\n{previous_response}"
+            ),
+        },
     ]

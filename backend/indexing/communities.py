@@ -158,6 +158,20 @@ def project_communities_at_level(
 def communities_at_level(client: Neo4jClient, level: int) -> list[dict[str, Any]]:
     if level < 0:
         raise ValueError("Cấp cộng đồng không được âm.")
+    level_rows = client.read_only_query(
+        "MATCH (community:Community) RETURN count(DISTINCT community.level) AS level_count"
+    )
+    level_count = int(level_rows[0]["level_count"]) if level_rows else 0
+    if level_count < 2:
+        return client.read_only_query(
+            "MATCH (community:Community) WHERE community.level <= $level "
+            "RETURN community.community_id AS community_id, community.level AS level, "
+            "community.title AS title, community.summary AS summary, "
+            "community.findings_json AS findings_json, community.rating AS rating, "
+            "community.low_quality AS low_quality, community.size AS size "
+            "ORDER BY community.community_id",
+            {"level": level},
+        )
     return client.read_only_query(
         "MATCH (community:Community) "
         "WHERE community.level = $level OR "
@@ -165,6 +179,7 @@ def communities_at_level(client: Neo4jClient, level: int) -> list[dict[str, Any]
         "RETURN community.community_id AS community_id, community.level AS level, "
         "community.title AS title, community.summary AS summary, "
         "community.findings_json AS findings_json, community.rating AS rating, "
+        "community.low_quality AS low_quality, "
         "community.size AS size ORDER BY community.community_id",
         {"level": level},
     )
@@ -180,6 +195,7 @@ def store_communities(client: Neo4jClient, communities: list[Community], batch_s
             "summary": "",
             "findings_json": "[]",
             "rating": 0.0,
+            "low_quality": False,
             "size": len(item.entity_keys),
             "algorithm": item.algorithm,
         }
@@ -199,6 +215,7 @@ def store_communities(client: Neo4jClient, communities: list[Community], batch_s
         "UNWIND $rows AS row MERGE (community:Community {community_id: row.community_id}) "
         "SET community.level = row.level, community.title = row.title, community.summary = row.summary, "
         "community.findings_json = row.findings_json, community.rating = row.rating, "
+        "community.low_quality = row.low_quality, "
         "community.size = row.size, community.algorithm = row.algorithm",
         community_rows,
         batch_size,

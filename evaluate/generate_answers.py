@@ -72,6 +72,8 @@ def generate_answers(
     questions: list[dict[str, Any]],
     output_dir: Path = ANSWERS_DIR,
 ) -> dict[str, int]:
+    if len(questions) != 30:
+        raise ValueError(f"Expected exactly 30 questions, found {len(questions)}.")
     available = service.available_conditions()
     conditions = [
         condition for condition in EVALUATED_CONDITIONS if condition in available

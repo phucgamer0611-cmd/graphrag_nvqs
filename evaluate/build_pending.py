@@ -69,15 +69,17 @@ def build_pending(
         rows = _read_jsonl(answers_dir / f"{condition}.jsonl")
         answers[condition] = {str(row["question_id"]): row for row in rows}
         missing = set(question_by_id) - set(answers[condition])
+        extra = set(answers[condition]) - set(question_by_id)
         failed = [
             question_id
             for question_id, row in answers[condition].items()
-            if row.get("error")
+            if row.get("error") or not str(row.get("answer") or "").strip()
         ]
-        if missing or failed:
+        if missing or extra or failed or len(rows) != len(answers[condition]):
             raise ValueError(
                 f"Condition {condition} is incomplete: "
-                f"{len(missing)} missing and {len(failed)} failed answers."
+                f"{len(missing)} missing, {len(extra)} extra, "
+                f"{len(failed)} failed or empty answers."
             )
 
     comparison_conditions = [

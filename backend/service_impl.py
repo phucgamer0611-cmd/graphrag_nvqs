@@ -20,6 +20,7 @@ from data.src.embeddings import OllamaEmbedder
 from data.src.tokens import count_tokens
 
 ANSWER_OUTPUT_TOKENS = 2048
+ANSWER_PROMPT_RESERVE = 128
 
 
 class GraphRAGService:
@@ -81,6 +82,7 @@ class GraphRAGService:
         context_budget = (
             config.CTX_TOKENS
             - ANSWER_OUTPUT_TOKENS
+            - ANSWER_PROMPT_RESERVE
             - count_tokens(
                 "\n".join(
                     message["content"]

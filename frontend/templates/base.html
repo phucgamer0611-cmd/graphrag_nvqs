@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}GraphRAG NVQS{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="{{ url_for('main.index') }}">GraphRAG NVQS</a>
+    <nav aria-label="Điều hướng chính">
+      <a href="{{ url_for('main.index') }}">Trang chủ</a>
+      <a href="{{ url_for('main.data_page') }}">Dữ liệu và EDA</a>
+      <a href="{{ url_for('main.chunk_size_page') }}">Chunk size</a>
+      <a href="{{ url_for('main.ask_page') }}">Hỏi đáp</a>
+    </nav>
+  </header>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer">Thực nghiệm trên Luật Nghĩa vụ quân sự</footer>
+</body>
+</html>

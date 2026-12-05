@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Trang chủ | GraphRAG NVQS{% endblock %}
+{% block content %}
+<section class="hero">
+  <p class="eyebrow">Tái lập thí nghiệm GraphRAG</p>
+  <h1>Luật Nghĩa vụ quân sự</h1>
+  <p>Dự án khảo sát cách chia dữ liệu luật và xây dựng hệ thống hỏi đáp theo bài báo From Local to Global: A Graph RAG Approach to Query-Focused Summarization.</p>
+</section>
+<section>
+  <h2>Trạng thái quy trình</h2>
+  <div class="status-grid">
+    {% for item in statuses %}
+    <article class="card status-card">
+      <span class="state state-{{ item.state|replace(' ', '-') }}">{{ item.state }}</span>
+      <h3>{{ item.label }}</h3>
+      <p>{{ item.guidance }}</p>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

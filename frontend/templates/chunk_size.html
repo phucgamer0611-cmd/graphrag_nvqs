@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Chọn chunk size | GraphRAG NVQS{% endblock %}
+{% block content %}
+<h1>Đánh giá kích thước chunk</h1>
+{% for message in messages %}<p class="notice">{{ message }}</p>{% endfor %}
+{% if selection %}
+<section class="card selected">
+  <h2>Kích thước được chọn: {{ selection.chunk_size }} ký tự</h2>
+  <p>{{ selection.rationale }}</p>
+  <p>Hit rate@{{ selection.k }}: {{ "%.4f"|format(selection.hit_rate) }}, MRR@{{ selection.k }}: {{ "%.4f"|format(selection.mrr) }}</p>
+  {% if selection.equivalent_sizes %}<p>Kích thước không khác biệt có ý nghĩa: {{ selection.equivalent_sizes|join(", ") }}</p>{% endif %}
+  {% if selection.missed_article_ids %}<p>Điều bị trượt: {{ selection.missed_article_ids|join(", ") }}</p>{% endif %}
+</section>
+{% endif %}
+{% if rows %}
+<section class="chart-grid">
+  <figure><img src="{{ url_for('main.chunk_figure', filename='hit_rate.png') }}" alt="Hit rate theo kích thước chunk"><figcaption>Hit rate</figcaption></figure>
+  <figure><img src="{{ url_for('main.chunk_figure', filename='mrr.png') }}" alt="MRR theo kích thước chunk"><figcaption>MRR</figcaption></figure>
+</section>
+<section class="card">
+  <h2>Kết quả theo k</h2>
+  <form method="get" class="inline-form">
+    <label for="k">Top k</label>
+    <select name="k" id="k">
+      {% for option in [2, 4, 6] %}
+      <option value="{{ option }}" {% if option == selected_k %}selected{% endif %}>{{ option }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit">Lọc</button>
+  </form>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Chunk size</th><th>Hit rate</th><th>CI 95%</th><th>MRR</th><th>CI 95%</th><th>Số chunk</th><th>Độ dài trung bình</th><th>Lớn nhất</th><th>Thời gian chỉ mục</th></tr></thead>
+      <tbody>
+        {% for row in rows %}
+        <tr class="{% if selection.chunk_size|string == row.chunk_size %}highlight{% endif %}">
+          <td>{{ row.chunk_size }}</td><td>{{ "%.4f"|format(row.hit_rate|float) }}</td>
+          <td>{{ "%.4f"|format(row.hit_rate_ci_low|float) }} đến {{ "%.4f"|format(row.hit_rate_ci_high|float) }}</td>
+          <td>{{ "%.4f"|format(row.mrr|float) }}</td>
+          <td>{{ "%.4f"|format(row.mrr_ci_low|float) }} đến {{ "%.4f"|format(row.mrr_ci_high|float) }}</td>
+          <td>{{ row.chunk_count }}</td><td>{{ "%.1f"|format(row.average_chars|float) }}</td>
+          <td>{{ row.max_chars }}</td><td>{{ "%.2f"|format(row.index_seconds|float) }} giây</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+<section class="card">
+  <h2>Xem trước chunk</h2>
+  <form method="get" class="inline-form">
+    <input type="hidden" name="k" value="{{ selected_k }}">
+    <label for="dieu">Số Điều</label>
+    <input id="dieu" name="dieu" value="{{ selected_article }}" placeholder="Ví dụ: 41">
+    <button type="submit">Xem</button>
+  </form>
+  {% for chunk in article_chunks %}
+  <article class="chunk-preview">
+    <h3>{{ chunk.chunk_id }} <span class="muted">({{ chunk.n_chars }} ký tự)</span></h3>
+    <pre>{{ chunk.text }}</pre>
+  </article>
+  {% endfor %}
+</section>
+{% endblock %}

@@ -15,6 +15,7 @@ from backend.graph.neo4j_client import Neo4jClient, validate_read_only_query
         "REMOVE n.name",
         "DROP INDEX example",
         "LOAD CSV FROM 'file:///tmp.csv' AS row RETURN row",
+        "CALL dbms.components() YIELD name RETURN name",
         "CALL { MATCH (n) RETURN n } IN TRANSACTIONS",
         "MATCH (n) RETURN n; CREATE (:Entity)",
     ],
@@ -54,6 +55,12 @@ class FakeTransaction:
         self.rows = rows or []
         self.calls = []
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return None
+
     def run(self, query, parameters=None):
         self.calls.append((query, parameters or {}))
         return FakeResult(self.rows)
@@ -76,6 +83,10 @@ class FakeSession:
     def execute_write(self, callback):
         return callback(self.tx)
 
+    def begin_transaction(self, timeout=None):
+        self.driver.transaction_timeouts.append(timeout)
+        return self.tx
+
     def run(self, query):
         self.driver.schema_statements.append(query)
         return FakeResult()
@@ -84,6 +95,7 @@ class FakeSession:
 class FakeDriver:
     def __init__(self):
         self.schema_statements = []
+        self.transaction_timeouts = []
         self.closed = False
 
     def session(self, database=None):
@@ -97,8 +109,10 @@ class FakeDriver:
 
 
 def test_client_read_query_uses_read_transaction_and_optional_limit():
-    client = Neo4jClient(driver=FakeDriver())
+    driver = FakeDriver()
+    client = Neo4jClient(driver=driver)
     assert client.read_only_query("RETURN 1 AS one", limit=3) == []
+    assert driver.transaction_timeouts == [15]
     with pytest.raises(ValueError, match="limit riêng"):
         client.read_only_query("RETURN 1 LIMIT 2", limit=3)
     with pytest.raises(ValueError, match="SET"):

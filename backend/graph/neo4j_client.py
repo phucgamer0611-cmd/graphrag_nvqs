@@ -70,6 +70,8 @@ def validate_read_only_query(query: str) -> None:
     if tokens.count(";") > 1 or (";" in tokens and tokens[-1] != ";"):
         raise ValueError("Truy vấn chỉ đọc chỉ chấp nhận một câu Cypher.")
     for index, token in enumerate(tokens):
+        if token == "CALL" and index + 1 < len(tokens) and tokens[index + 1] == "DBMS":
+            raise ValueError("Truy vấn chỉ đọc không cho phép CALL dbms.")
         if token == "LOAD" and index + 1 < len(tokens) and tokens[index + 1] == "CSV":
             raise ValueError("Truy vấn chỉ đọc không cho phép LOAD CSV.")
         if token == "CALL":
@@ -157,7 +159,8 @@ class Neo4jClient:
                 raise ValueError("Không truyền limit riêng khi câu truy vấn đã có LIMIT.")
             cypher = f"{cypher.rstrip().rstrip(';')} LIMIT {int(limit)}"
         with self.driver.session(database=self.database) as session:
-            return session.execute_read(lambda tx: list(tx.run(cypher, params or {}).data()))
+            with session.begin_transaction(timeout=config.NEO4J_READ_TIMEOUT) as transaction:
+                return list(transaction.run(cypher, params or {}).data())
 
     def stats(self) -> dict[str, Any]:
         nodes = self.read_only_query(

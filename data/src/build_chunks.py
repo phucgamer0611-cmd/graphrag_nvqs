@@ -27,21 +27,22 @@ def build_paper_chunks(
         start = 0
         part = 0
         while start < len(words):
+            header = f"Điều {article['dieu']}. {article.get('title', '')}\n" if part > 0 else ""
+            body_limit = max(1, target_chars - len(header))
             end = start
             body = ""
             while end < len(words):
                 proposed = f"{body} {words[end]}".strip()
-                if body and len(proposed) > target_chars:
+                if body and len(proposed) > body_limit:
                     break
                 body = proposed
                 end += 1
-                if len(body) >= target_chars:
+                if len(body) >= body_limit:
                     break
             if end == start:
                 body = words[start]
                 end += 1
             part += 1
-            header = f"Điều {article['dieu']}. {article.get('title', '')}\n" if part > 1 else ""
             rendered = header + body
             part_id = f"d{int(article['dieu']):03d}-paper-p{part}"
             chunks.append(

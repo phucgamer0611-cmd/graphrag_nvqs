@@ -73,8 +73,9 @@ def test_paper_chunks_use_estimated_token_window_with_overlap():
         "text": "một hai ba bốn năm sáu bảy tám chín mười",
         "khoan": [],
     }
-    chunks = build_paper_chunks([article], tokens=5, overlap=1)
+    chunks = build_paper_chunks([article], tokens=10, overlap=2)
     assert len(chunks) > 1
     assert chunks[0].chunk_id == "d001-paper-p1"
     assert chunks[1].text.startswith("Điều 1. Tên\n")
+    assert all(chunk.n_tokens_est <= 10 for chunk in chunks)
     assert set(chunks[0].text.split()) & set(chunks[1].text.split())

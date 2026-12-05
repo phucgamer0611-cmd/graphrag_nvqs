@@ -8,6 +8,8 @@ import config
 from backend.graph.neo4j_client import Neo4jClient
 from backend.llm.prompts import community_report_messages, community_report_repair_messages
 
+COMMUNITY_REPORT_RETRIES = 2
+
 
 def _estimated_tokens(text: str, chars_per_token: float) -> int:
     return math.ceil(len(text) / chars_per_token)
@@ -152,17 +154,31 @@ def generate_community_reports(
 ) -> dict[str, Any]:
     communities = client.read_only_query(
         "MATCH (community:Community) RETURN community.community_id AS community_id, "
-        "community.level AS level, community.title AS title, community.summary AS summary "
+        "community.level AS level, community.title AS title, community.summary AS summary, "
+        "community.low_quality AS low_quality, "
+        "community.report_llm_calls AS report_llm_calls "
         "ORDER BY community.level DESC, community.community_id"
     )
     has_multiple_levels = len({community["level"] for community in communities}) >= 2
     reports = []
     low_quality_count = 0
+    llm_calls_total = 0
+
+    def log_progress(position: int) -> None:
+        if position % 10 == 0 or position == len(communities):
+            remaining = len(communities) - position
+            print(
+                f"Tiến độ báo cáo {position}/{len(communities)}: LLM đã chạy "
+                f"{llm_calls_total}; ước tính còn {remaining}-"
+                f"{remaining * (COMMUNITY_REPORT_RETRIES + 1)} lượt."
+            )
+
     for position, community in enumerate(communities, start=1):
         community_id = community["community_id"]
         if community.get("summary") and community.get("title"):
             low_quality = bool(community.get("low_quality", False))
             low_quality_count += int(low_quality)
+            llm_calls_total += int(community.get("report_llm_calls") or 0)
             reports.append(
                 {
                     "community_id": community_id,
@@ -171,6 +187,7 @@ def generate_community_reports(
                     "low_quality": low_quality,
                 }
             )
+            log_progress(position)
             continue
         print(f"Đang tóm tắt cộng đồng {position}/{len(communities)}: {community_id}")
         entities = client.read_only_query(
@@ -214,7 +231,8 @@ def generate_community_reports(
         candidate: dict[str, Any] = {}
         report: dict[str, Any] | None = None
         last_error: ValueError | None = None
-        for attempt in range(3):
+        report_calls_before = llm.calls
+        for attempt in range(COMMUNITY_REPORT_RETRIES + 1):
             raw = llm.chat(
                 messages,
                 json_mode=True,
@@ -227,23 +245,27 @@ def generate_community_reports(
                 break
             except ValueError as error:
                 last_error = error
-                if attempt < 2:
+                if attempt < COMMUNITY_REPORT_RETRIES:
                     messages = community_report_repair_messages(context, raw, str(error))
                 else:
                     report = _low_quality_report(candidate, community_id, context)
                     print(
-                        f"Cộng đồng {community_id}: vẫn không đủ định dạng sau 2 lần sửa; "
+                        f"Cộng đồng {community_id}: vẫn không đủ định dạng sau "
+                        f"{COMMUNITY_REPORT_RETRIES} lần sửa; "
                         f"lưu báo cáo low_quality=true ({last_error})."
                     )
         if report is None:
             raise RuntimeError(f"Không tạo được báo cáo cho cộng đồng {community_id}.")
 
+        report_llm_calls = llm.calls - report_calls_before
+        llm_calls_total += report_llm_calls
         findings_json = json.dumps(report["findings"], ensure_ascii=False)
         client.write_query(
             "MATCH (community:Community {community_id: $community_id}) "
             "SET community.title = $title, community.summary = $summary, "
             "community.rating = $rating, community.findings_json = $findings_json, "
-            "community.low_quality = $low_quality",
+            "community.low_quality = $low_quality, "
+            "community.report_llm_calls = $report_llm_calls",
             {
                 "community_id": community_id,
                 "title": report["title"],
@@ -251,6 +273,7 @@ def generate_community_reports(
                 "rating": report["rating"],
                 "findings_json": findings_json,
                 "low_quality": report["low_quality"],
+                "report_llm_calls": report_llm_calls,
             },
         )
         low_quality_count += int(report["low_quality"])
@@ -262,9 +285,11 @@ def generate_community_reports(
                 "low_quality": report["low_quality"],
             }
         )
+        log_progress(position)
     return {
         "report_count": len(reports),
         "low_quality_report_count": low_quality_count,
+        "llm_calls": llm_calls_total,
         "report_tokens_by_level": {
             str(level): sum(item["tokens"] for item in reports if item["level"] == level)
             for level in sorted({item["level"] for item in reports})

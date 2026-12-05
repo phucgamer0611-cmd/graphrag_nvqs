@@ -9,7 +9,13 @@ from backend.indexing.communities import (
     detect_communities,
     project_communities_at_level,
 )
-from backend.indexing.index_pipeline import estimate_llm_calls, run_pipeline
+from backend.indexing.index_pipeline import (
+    _embed_and_write_chunks,
+    _extract_all,
+    _resume_step,
+    estimate_llm_calls,
+    run_pipeline,
+)
 from backend.indexing.reports import (
     fit_community_context,
     generate_community_reports,
@@ -77,6 +83,40 @@ def test_write_graph_uses_unwind_batches():
     )
     assert result == {"entities": 1, "mentions": 0, "relationships": 0}
     assert all("UNWIND $rows" in query for query, _, _ in client.writes)
+
+
+def test_embedded_chunks_are_tagged_with_the_selected_source(monkeypatch):
+    class Client:
+        def __init__(self):
+            self.rows = []
+
+        def write_batch(self, query, rows, batch_size):
+            self.rows.extend(rows)
+            return len(rows)
+
+    class Embedder:
+        calls = 0
+
+        def embed(self, texts):
+            return [[0.1, 0.2] for _ in texts]
+
+    monkeypatch.setattr("backend.indexing.index_pipeline.config.GRAPH_CHUNKS", "paper600")
+    client = Client()
+    result = _embed_and_write_chunks(
+        client,
+        Embedder(),
+        [
+            {
+                "chunk_id": "paper-1",
+                "text": "Nội dung",
+                "dieu": "1",
+                "khoan": "1",
+            }
+        ],
+    )
+
+    assert result == 1
+    assert client.rows[0]["chunk_source"] == "paper600"
 
 
 def test_recursive_communities_split_large_sets_and_project_leaf_membership():
@@ -215,9 +255,11 @@ class _ReportLlm:
     def __init__(self, responses):
         self.responses = iter(responses)
         self.messages = []
+        self.calls = 0
 
     def chat(self, messages, **kwargs):
         self.messages.append(messages)
+        self.calls += 1
         return next(self.responses)
 
 
@@ -289,6 +331,48 @@ def test_estimator_counts_uncached_chunks_and_honors_resume_step(tmp_path):
     assert empty["llm_call_upper_bound"] == 32
     resumed = estimate_llm_calls(chunks, from_step="reports", cache_dir=tmp_path)
     assert resumed["extraction_call_upper_bound"] == 0
+
+
+def test_extraction_progress_logs_calls_and_remaining_estimate(tmp_path, capsys):
+    class Llm:
+        model = "qwen2.5:3b"
+
+        def __init__(self):
+            self.calls = 0
+
+        def chat(self, messages, **kwargs):
+            self.calls += 1
+            return '{"entities": [], "relationships": []}'
+
+    chunks = [{"chunk_id": f"chunk-{index}", "text": "Một đoạn."} for index in range(10)]
+    llm = Llm()
+    _extract_all(
+        chunks,
+        llm,
+        tmp_path / "cache",
+        tmp_path / "extractions.jsonl",
+        tmp_path / "errors.jsonl",
+        max_gleaning=0,
+    )
+
+    output = capsys.readouterr().out
+    assert "Tiến độ chunk 10/10: LLM đã chạy 10" in output
+    assert "trích xuất còn tối đa 0" in output
+
+
+def test_pipeline_resumes_at_last_completed_step_unless_source_changes(capsys):
+    state = {
+        "steps": {
+            "chunks": {"done": True},
+            "extract": {"done": True},
+            "graph": {"done": True},
+            "communities": {"done": True},
+        }
+    }
+
+    assert _resume_step("chunks", state, source_changed=False) == "reports"
+    assert _resume_step("chunks", state, source_changed=True) == "chunks"
+    assert "tự tiếp tục từ bước này" in capsys.readouterr().out
 
 
 def test_estimate_only_prints_before_service_initialization(monkeypatch, capsys):

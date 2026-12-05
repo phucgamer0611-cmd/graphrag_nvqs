@@ -196,6 +196,7 @@ def store_communities(client: Neo4jClient, communities: list[Community], batch_s
             "findings_json": "[]",
             "rating": 0.0,
             "low_quality": False,
+            "report_llm_calls": 0,
             "size": len(item.entity_keys),
             "algorithm": item.algorithm,
         }
@@ -216,6 +217,7 @@ def store_communities(client: Neo4jClient, communities: list[Community], batch_s
         "SET community.level = row.level, community.title = row.title, community.summary = row.summary, "
         "community.findings_json = row.findings_json, community.rating = row.rating, "
         "community.low_quality = row.low_quality, "
+        "community.report_llm_calls = row.report_llm_calls, "
         "community.size = row.size, community.algorithm = row.algorithm",
         community_rows,
         batch_size,

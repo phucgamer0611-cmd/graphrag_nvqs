@@ -12,13 +12,12 @@ from backend.graph.neo4j_client import Neo4jClient
 from backend.indexing.build_graph import merge_extractions, write_graph
 from backend.indexing.communities import build_communities
 from backend.indexing.extract import _cache_key, extract_chunk
-from backend.indexing.reports import generate_community_reports
+from backend.indexing.reports import COMMUNITY_REPORT_RETRIES, generate_community_reports
 from backend.llm.ollama_client import OllamaClient
 from data.src.embeddings import OllamaEmbedder
 
 STEPS = ("chunks", "extract", "graph", "communities", "reports")
 ESTIMATED_ENTITIES_PER_CHUNK = 10
-COMMUNITY_REPORT_RETRIES = 2
 
 
 def load_chunks(chunk_mode: str = config.GRAPH_CHUNKS) -> list[dict[str, Any]]:
@@ -81,6 +80,21 @@ def _save_state(path: Path, state: dict[str, Any]) -> None:
     path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def _resume_step(requested_step: str, state: dict[str, Any], source_changed: bool) -> str:
+    if requested_step != "chunks" or source_changed:
+        return requested_step
+    steps = state.get("steps", {})
+    for step, prerequisite in (
+        ("reports", "communities"),
+        ("communities", "graph"),
+        ("graph", "extract"),
+    ):
+        if steps.get(prerequisite, {}).get("done") and not steps.get(step, {}).get("done"):
+            print(f"Phát hiện bước {step} chưa hoàn tất; tự tiếp tục từ bước này.")
+            return step
+    return requested_step
+
+
 def _read_extractions(path: Path, chunk_ids: set[str]) -> dict[str, dict[str, Any]]:
     return {
         row["chunk_id"]: {"entities": row["entities"], "relationships": row["relationships"]}
@@ -102,24 +116,30 @@ def estimate_llm_calls(
         raise ValueError("max_gleaning không được nhỏ hơn 0.")
     cache_path = cache_dir or config.GRAPH_CACHE_DIR / "extractions"
     uncached = 0
+    cached_entity_count = 0
     if STEPS.index(from_step) <= STEPS.index("extract"):
         for chunk in chunks:
             key = _cache_key(chunk, config.GENERATION_MODEL, "Vietnamese", max_gleaning)
-            if not (cache_path / f"{key}.json").is_file():
+            path = cache_path / f"{key}.json"
+            if not path.is_file():
                 uncached += 1
+            else:
+                cached_entity_count += len(
+                    json.loads(path.read_text(encoding="utf-8")).get("entities", [])
+                )
+    elif cache_path.exists():
+        for chunk in chunks:
+            key = _cache_key(chunk, config.GENERATION_MODEL, "Vietnamese", max_gleaning)
+            path = cache_path / f"{key}.json"
+            if path.is_file():
+                cached_entity_count += len(
+                    json.loads(path.read_text(encoding="utf-8")).get("entities", [])
+                )
     extraction_calls = uncached * (max_gleaning + 1)
     if STEPS.index(from_step) <= STEPS.index("reports"):
-        estimated_entity_count = (
-            sum(
-                len(json.loads(path.read_text(encoding="utf-8")).get("entities", []))
-                for path in cache_path.glob("*.json")
-            )
-            if cache_path.exists()
-            else 0
-        )
         estimated_communities = max(
             1,
-            estimated_entity_count + uncached * ESTIMATED_ENTITIES_PER_CHUNK,
+            cached_entity_count + uncached * ESTIMATED_ENTITIES_PER_CHUNK,
         )
         report_calls = estimated_communities
         report_call_upper_bound = report_calls * (COMMUNITY_REPORT_RETRIES + 1)
@@ -157,6 +177,7 @@ def _embed_and_write_chunks(
                 "text": chunk["text"],
                 "n_tokens_est": int(chunk.get("n_tokens_est", 0)),
                 "embedding": [float(value) for value in embedding],
+                "chunk_source": config.GRAPH_CHUNKS,
             }
         )
     query = """
@@ -164,7 +185,8 @@ def _embed_and_write_chunks(
     MERGE (chunk:Chunk {chunk_id: row.chunk_id})
     SET chunk.dieu = row.dieu, chunk.title = row.title, chunk.chuong = row.chuong,
         chunk.khoan = row.khoan, chunk.text = row.text,
-        chunk.n_tokens_est = row.n_tokens_est, chunk.embedding = row.embedding
+        chunk.n_tokens_est = row.n_tokens_est, chunk.embedding = row.embedding,
+        chunk.chunk_source = row.chunk_source
     """
     return client.write_batch(query, rows, batch_size=32)
 
@@ -176,7 +198,7 @@ def _extract_all(
     output_path: Path,
     error_path: Path,
     max_gleaning: int,
-) -> tuple[dict[str, dict[str, Any]], int]:
+) -> tuple[dict[str, dict[str, Any]], int, int]:
     existing_rows = _read_jsonl(output_path) if output_path.is_file() else []
     existing = {row["chunk_id"]: row for row in existing_rows}
     errors_by_chunk = {
@@ -184,32 +206,67 @@ def _extract_all(
         for row in (_read_jsonl(error_path) if error_path.is_file() else [])
     }
     updated = dict(existing)
+    chunk_ids = {str(chunk["chunk_id"]) for chunk in chunks}
+    calls_done = sum(
+        int(row.get("llm_calls", 0))
+        for chunk_id, row in existing.items()
+        if chunk_id in chunk_ids
+    ) + sum(
+        int(row.get("llm_calls", 0))
+        for chunk_id, row in errors_by_chunk.items()
+        if chunk_id in chunk_ids and chunk_id not in existing
+    )
     for index, chunk in enumerate(chunks, start=1):
         chunk_id = str(chunk["chunk_id"])
         if chunk_id in existing:
             print(f"Trích xuất {index}/{len(chunks)}: bỏ qua {chunk_id}, đã có trạng thái.")
-            continue
-        print(f"Trích xuất {index}/{len(chunks)}: {chunk_id}")
-        try:
-            extracted = extract_chunk(
-                chunk,
-                llm,
-                max_gleaning=max_gleaning,
-                cache_dir=cache_dir,
-            )
-        except (RuntimeError, ValueError, OSError) as error:
-            errors_by_chunk[chunk_id] = {"chunk_id": chunk_id, "error": str(error)}
-            _write_jsonl(error_path, list(errors_by_chunk.values()))
         else:
-            updated[chunk_id] = {"chunk_id": chunk_id, **extracted}
-            errors_by_chunk.pop(chunk_id, None)
-            _write_jsonl(error_path, list(errors_by_chunk.values()))
-        _write_jsonl(output_path, list(updated.values()))
+            print(f"Trích xuất {index}/{len(chunks)}: {chunk_id}")
+            calls_before = llm.calls
+            try:
+                extracted = extract_chunk(
+                    chunk,
+                    llm,
+                    max_gleaning=max_gleaning,
+                    cache_dir=cache_dir,
+                )
+            except (RuntimeError, ValueError, OSError) as error:
+                calls_for_chunk = llm.calls - calls_before
+                calls_done += calls_for_chunk
+                previous_error_calls = int(errors_by_chunk.get(chunk_id, {}).get("llm_calls", 0))
+                errors_by_chunk[chunk_id] = {
+                    "chunk_id": chunk_id,
+                    "error": str(error),
+                    "llm_calls": previous_error_calls + calls_for_chunk,
+                }
+                _write_jsonl(error_path, list(errors_by_chunk.values()))
+            else:
+                calls_for_chunk = llm.calls - calls_before
+                calls_done += calls_for_chunk
+                updated[chunk_id] = {
+                    "chunk_id": chunk_id,
+                    **extracted,
+                    "llm_calls": int(errors_by_chunk.get(chunk_id, {}).get("llm_calls", 0))
+                    + calls_for_chunk,
+                }
+                errors_by_chunk.pop(chunk_id, None)
+                _write_jsonl(error_path, list(errors_by_chunk.values()))
+            _write_jsonl(output_path, list(updated.values()))
+        if index % 10 == 0 or index == len(chunks):
+            estimate = estimate_llm_calls(chunks, max_gleaning=max_gleaning, cache_dir=cache_dir)
+            print(
+                f"Tiến độ chunk {index}/{len(chunks)}: LLM đã chạy {calls_done}; "
+                f"ước tính còn {estimate['estimated_total_calls']}-"
+                f"{estimate['llm_call_upper_bound']} lượt "
+                f"(trích xuất còn tối đa {estimate['extraction_call_upper_bound']}, "
+                f"báo cáo cộng đồng khoảng {estimate['estimated_report_calls']}-"
+                f"{estimate['report_call_upper_bound']})."
+            )
     return {
         chunk_id: {"entities": row["entities"], "relationships": row["relationships"]}
         for chunk_id, row in updated.items()
-        if chunk_id in {str(chunk["chunk_id"]) for chunk in chunks}
-    }, len(errors_by_chunk)
+        if chunk_id in chunk_ids
+    }, len(errors_by_chunk), calls_done
 
 
 def _write_stats(client: Neo4jClient, stats: dict[str, Any]) -> None:
@@ -251,9 +308,17 @@ def run_pipeline(
     chunks = load_chunks()
     if limit_chunks is not None:
         chunks = chunks[:limit_chunks]
-    step_index = STEPS.index(from_step)
     state_path = config.PROCESSED_DIR / "graph_index_state.json"
     state = _load_state(state_path)
+    previous_source = state.get("steps", {}).get("chunks", {}).get("source")
+    source_changed = bool(previous_source and previous_source != config.GRAPH_CHUNKS)
+    from_step = _resume_step(from_step, state, source_changed)
+    step_index = STEPS.index(from_step)
+    if source_changed and from_step != "chunks":
+        raise ValueError(
+            f"Nguồn chunk đã đổi từ {previous_source} sang {config.GRAPH_CHUNKS}; "
+            "hãy chạy lại từ đầu để tránh trộn dữ liệu."
+        )
     extraction_path = config.PROCESSED_DIR / "graph_extractions.jsonl"
     chunk_ids = {str(chunk["chunk_id"]) for chunk in chunks}
     resumed_extractions: dict[str, dict[str, Any]] | None = None
@@ -295,6 +360,14 @@ def run_pipeline(
 
     try:
         graph_client.verify_connectivity()
+        if source_changed:
+            print(
+                f"Nguồn chunk đổi từ {previous_source} sang {config.GRAPH_CHUNKS}; "
+                "xóa đồ thị cũ để không trộn dữ liệu."
+            )
+            graph_client.reset_project_graph()
+            state = {"steps": {}}
+            _save_state(state_path, state)
         graph_client.ensure_schema()
         if step_index <= STEPS.index("chunks"):
             started_step = time.perf_counter()
@@ -312,8 +385,7 @@ def run_pipeline(
         extractions: dict[str, dict[str, Any]] = {}
         if step_index <= STEPS.index("extract"):
             started_step = time.perf_counter()
-            llm_calls_before = llm_client.calls
-            extractions, error_count = _extract_all(
+            extractions, error_count, extraction_calls_total = _extract_all(
                 chunks,
                 llm_client,
                 config.GRAPH_CACHE_DIR / "extractions",
@@ -325,7 +397,7 @@ def run_pipeline(
                 "done": True,
                 "extracted_chunks": len(extractions),
                 "error_count": error_count,
-                "llm_calls": llm_client.calls - llm_calls_before,
+                "llm_calls": extraction_calls_total,
                 "seconds": time.perf_counter() - started_step,
             }
             _save_state(state_path, state)
@@ -359,7 +431,6 @@ def run_pipeline(
 
         if step_index <= STEPS.index("reports"):
             started_step = time.perf_counter()
-            llm_calls_before = llm_client.calls
             report_result = generate_community_reports(
                 graph_client,
                 llm_client,
@@ -368,7 +439,6 @@ def run_pipeline(
             state["steps"]["reports"] = {
                 "done": True,
                 **report_result,
-                "llm_calls": llm_client.calls - llm_calls_before,
                 "seconds": time.perf_counter() - started_step,
             }
             _save_state(state_path, state)
@@ -393,6 +463,10 @@ def run_pipeline(
             "current_run_seconds": time.perf_counter() - started,
             "extract_error_count": error_count,
             "extract_error_ratio": error_count / len(chunks) if chunks else 0,
+            "low_quality_report_count": report_result.get(
+                "low_quality_report_count",
+                state["steps"].get("reports", {}).get("low_quality_report_count", 0),
+            ),
             "report_tokens_by_level": report_result.get("report_tokens_by_level", {}),
             "graph_algorithm": community_result.get("algorithm")
             or state["steps"].get("communities", {}).get("algorithm", ""),

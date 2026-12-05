@@ -40,6 +40,12 @@ python -m data.src.build_chunks --tokens 600 --overlap 100
 
 `eval_chunk_size` so sánh các kích thước chunk bằng Hit@k và MRR@k, khoảng tin cậy 95%, đồng thời ghi kích thước được chọn vào `data/chunk_eval/selection.json`. `build_chunks` dùng kích thước đã chọn; lệnh thứ hai tạo bộ paper600 riêng với cửa sổ 600 token và overlap 100 token. Mỗi chunk giữ mã tập cùng vị trí ký tự trong tài liệu nguồn.
 
+## GraphRAG
+
+Lập chỉ mục Neo4j chỉ dùng `data/processed/chunks_paper600.jsonl`; bộ `chunks.jsonl` vẫn dành cho quy trình chunk và giao diện podcast. Chạy `python -m backend.indexing.index_pipeline --estimate-time` để xem ước lượng, `--limit-chunks 3` để chạy pilot, rồi chạy không tham số để lập chỉ mục đầy đủ. Pipeline lưu cache và trạng thái ở `data/processed/graph_cache/` và `data/processed/graph_index_state.json` để tiếp tục sau gián đoạn.
+
+Báo cáo cộng đồng chấp nhận từ 1 đến 5 findings. Mô hình được thử lại tối đa hai lần để sửa JSON; nếu vẫn không đạt, pipeline giữ phần hợp lệ và đánh dấu `low_quality=true` thay vì dừng. C0 là cấp cộng đồng thô nhất. Cửa sổ Ollama mặc định là 8192 token, có thể cấu hình qua `CTX_TOKENS`.
+
 ## Kiểm thử
 
 ```powershell

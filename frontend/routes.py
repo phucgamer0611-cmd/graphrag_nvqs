@@ -3,14 +3,14 @@
 import csv
 import html
 import json
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any
 
 import markdown
 from flask import Blueprint, current_app, jsonify, render_template, request, send_from_directory
 
-from backend.service import CONDITIONS, get_service
+from backend.service import Answer, CONDITIONS, get_service
 
 main = Blueprint("main", __name__)
 
@@ -224,20 +224,57 @@ def ask_page():
             try:
                 service = _service()
                 conditions = service.available_conditions()
-                with ThreadPoolExecutor(max_workers=len(conditions) or 1) as executor:
-                    futures = [
-                        executor.submit(service.answer, condition, question)
-                        for condition in conditions
+                executor = ThreadPoolExecutor(
+                    max_workers=min(3, len(conditions) or 1)
+                )
+                futures = {
+                    executor.submit(service.answer, condition, question): condition
+                    for condition in conditions
+                }
+                try:
+                    completed, pending = wait(
+                        futures,
+                        timeout=current_app.config["ASK_TIMEOUT_SECONDS"],
+                    )
+                    answers = [
+                        future.result()
+                        for future in futures
+                        if future in completed
                     ]
-                    answers = [future.result() for future in futures]
+                    for future in pending:
+                        condition = futures[future]
+                        future.cancel()
+                        answers.append(
+                            Answer(
+                                condition=condition,
+                                question=question,
+                                text="",
+                                ctx_tokens=0,
+                                llm_calls=0,
+                                seconds=float(current_app.config["ASK_TIMEOUT_SECONDS"]),
+                                error=(
+                                    "Hết thời gian chờ. Tác vụ đang chạy ở máy chủ có thể "
+                                    "tiếp tục cho tới khi mô hình trả lời."
+                                ),
+                            )
+                        )
+                finally:
+                    executor.shutdown(wait=False, cancel_futures=True)
             except NotImplementedError:
                 notice = "Dịch vụ hỏi đáp thật chưa được cài đặt. Bật USE_FAKE_SERVICE=1 để xem dữ liệu minh họa."
+    if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+        return render_template(
+            "_answer_results.html",
+            answers=answers,
+            notice=notice,
+        )
     return render_template(
         "ask.html",
         question=question,
         answers=answers,
         conditions=CONDITIONS,
         notice=notice,
+        timeout_seconds=current_app.config["ASK_TIMEOUT_SECONDS"],
     )
 
 
@@ -248,3 +285,214 @@ def healthz():
     except NotImplementedError:
         status = {"neo4j": "not_implemented", "ollama": "not_implemented", "index": "missing"}
     return jsonify({"status": "ok", **status})
+
+
+def _community_graph_svg(
+    entities: list[dict[str, Any]],
+    relationships: list[dict[str, Any]],
+) -> str:
+    import networkx as nx
+
+    graph = nx.Graph()
+    graph.add_nodes_from(row["entity_id"] for row in entities)
+    graph.add_edges_from(
+        (row["source_id"], row["target_id"]) for row in relationships
+    )
+    if not graph.nodes:
+        return ""
+    positions = nx.spring_layout(graph, seed=42, scale=170)
+    width, height, margin = 600, 400, 30
+    min_x = min(float(position[0]) for position in positions.values())
+    max_x = max(float(position[0]) for position in positions.values())
+    min_y = min(float(position[1]) for position in positions.values())
+    max_y = max(float(position[1]) for position in positions.values())
+
+    def point(entity_id: str) -> tuple[float, float]:
+        x, y = positions[entity_id]
+        px = margin + (float(x) - min_x) / (max_x - min_x or 1) * (width - 2 * margin)
+        py = margin + (float(y) - min_y) / (max_y - min_y or 1) * (height - 2 * margin)
+        return px, py
+
+    lines = [
+        f'<svg viewBox="0 0 {width} {height}" role="img" '
+        'aria-label="Đồ thị thực thể của cộng đồng">'
+    ]
+    for relation in relationships:
+        if relation["source_id"] not in positions or relation["target_id"] not in positions:
+            continue
+        x1, y1 = point(relation["source_id"])
+        x2, y2 = point(relation["target_id"])
+        lines.append(
+            f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
+            'stroke="#9aa8bb" stroke-width="1.5"/>'
+        )
+    names = {row["entity_id"]: str(row["name"]) for row in entities}
+    for entity_id in graph.nodes:
+        x, y = point(entity_id)
+        label = html.escape(names.get(entity_id, entity_id)[:24])
+        lines.append(
+            f'<g><title>{html.escape(names.get(entity_id, entity_id))}</title>'
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="8" fill="#245c9c"/>'
+            f'<text x="{x + 10:.1f}" y="{y + 4:.1f}" font-size="11">{label}</text></g>'
+        )
+    lines.append("</svg>")
+    return "".join(lines)
+
+
+@main.get("/graph")
+def graph_page():
+    stats, stats_error = _load_json(Path(current_app.config["GRAPH_STATS_PATH"]))
+    levels = sorted(
+        (int(level) for level in (stats or {}).get("communities_by_paper_level", {}))
+    )
+    try:
+        selected_level = int(request.args.get("level", levels[0] if levels else 0))
+    except (TypeError, ValueError):
+        selected_level = 0
+    if selected_level not in levels:
+        selected_level = levels[0] if levels else 0
+
+    communities = []
+    selected_community = None
+    entities = []
+    relationships = []
+    entity_matches = []
+    graph_svg = ""
+    messages = []
+    if stats is None:
+        messages.append(
+            "Chưa có thống kê đồ thị."
+            if not stats_error
+            else f"Không đọc được thống kê đồ thị: {stats_error}"
+        )
+    else:
+        from neo4j.exceptions import Neo4jError
+
+        from backend.graph.neo4j_client import Neo4jClient
+        from backend.indexing.communities import communities_at_level
+
+        try:
+            with Neo4jClient() as client:
+                communities = communities_at_level(client, selected_level)
+                community_id = request.args.get("community_id", "").strip()
+                selected_community = next(
+                    (
+                        item
+                        for item in communities
+                        if item.get("community_id") == community_id
+                    ),
+                    None,
+                )
+                if selected_community:
+                    entities = client.read_only_query(
+                        "MATCH (entity:Entity)-[:IN_COMMUNITY]->"
+                        "(:Community {community_id: $community_id}) "
+                        "RETURN entity.entity_id AS entity_id, entity.name AS name, "
+                        "entity.type AS type, entity.description AS description "
+                        "ORDER BY entity.name LIMIT 150",
+                        {"community_id": community_id},
+                    )
+                    entity_ids = [item["entity_id"] for item in entities]
+                    relationships = (
+                        client.read_only_query(
+                            "MATCH (source:Entity)-[relationship:RELATED]->"
+                            "(target:Entity) WHERE source.entity_id IN $entity_ids "
+                            "AND target.entity_id IN $entity_ids "
+                            "RETURN source.entity_id AS source_id, "
+                            "target.entity_id AS target_id, "
+                            "relationship.description AS description, "
+                            "relationship.weight AS weight",
+                            {"entity_ids": entity_ids},
+                        )
+                        if entity_ids
+                        else []
+                    )
+                    graph_svg = _community_graph_svg(entities, relationships)
+
+                entity_query = request.args.get("entity", "").strip()
+                if entity_query:
+                    entity_matches = client.read_only_query(
+                        "MATCH (entity:Entity) WHERE entity.entity_id = $query "
+                        "OR toLower(entity.name) CONTAINS toLower($query) "
+                        "RETURN entity.entity_id AS entity_id, entity.name AS name, "
+                        "entity.type AS type, entity.description AS description "
+                        "ORDER BY entity.name LIMIT 20",
+                        {"query": entity_query},
+                    )
+                    for match in entity_matches:
+                        match["relationships"] = client.read_only_query(
+                            "MATCH (center:Entity {entity_id: $entity_id})"
+                            "-[relationship:RELATED]-(other:Entity) "
+                            "RETURN other.entity_id AS entity_id, other.name AS name, "
+                            "relationship.description AS description, "
+                            "relationship.weight AS weight "
+                            "ORDER BY relationship.weight DESC LIMIT 20",
+                            {"entity_id": match["entity_id"]},
+                        )
+        except (Neo4jError, RuntimeError, ValueError, OSError) as error:
+            messages.append(f"Không truy vấn được đồ thị Neo4j: {error}")
+    if selected_community and selected_community.get("findings_json"):
+        try:
+            selected_community["findings"] = json.loads(
+                selected_community["findings_json"]
+            )
+        except json.JSONDecodeError as error:
+            messages.append(f"Báo cáo cộng đồng không hợp lệ: {error}")
+    return render_template(
+        "graph.html",
+        stats=stats or {},
+        levels=levels,
+        selected_level=selected_level,
+        communities=communities,
+        selected_community=selected_community,
+        entities=entities,
+        relationships=relationships,
+        entity_query=request.args.get("entity", ""),
+        entity_matches=entity_matches,
+        graph_svg=graph_svg,
+        messages=messages,
+    )
+
+
+@main.get("/evaluation")
+def evaluation_page():
+    evaluation_dir = Path(current_app.config["EVALUATION_DIR"])
+    summary, summary_error = _load_json(evaluation_dir / "summary.json")
+    reference, reference_error = _load_json(
+        Path(current_app.config["PAPER_REFERENCE_PATH"])
+    )
+    report_path = evaluation_dir / "report.md"
+    report_html = ""
+    report_error = None
+    if report_path.is_file():
+        try:
+            report_html = markdown.markdown(
+                html.escape(report_path.read_text(encoding="utf-8")),
+                extensions=["tables"],
+            )
+        except OSError as error:
+            report_error = str(error)
+    messages = []
+    if summary is None:
+        messages.append(
+            "Chưa có kết quả đánh giá."
+            if not summary_error
+            else f"Không đọc được kết quả đánh giá: {summary_error}"
+        )
+    if reference and reference.get("verified") is False:
+        messages.append("Số liệu bài báo chưa được xác minh với PDF.")
+    elif reference_error:
+        messages.append(f"Không đọc được số liệu tham chiếu: {reference_error}")
+    if not report_html:
+        messages.append(
+            "Chưa tạo báo cáo tổng hợp."
+            if not report_error
+            else f"Không đọc được báo cáo: {report_error}"
+        )
+    return render_template(
+        "evaluation.html",
+        summary=summary or {},
+        reference=reference or {},
+        report_html=report_html,
+        messages=messages,
+    )

@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Đồ thị | GraphRAG Podcast{% endblock %}
+{% block content %}
+<h1>Đồ thị tri thức</h1>
+{% for message in messages %}<p class="notice">{{ message }}</p>{% endfor %}
+{% if stats %}
+<section class="card">
+  <h2>Tổng quan</h2>
+  <p>Nút: {{ stats.node_count }} · Cạnh: {{ stats.edge_count }} · Cộng đồng: {{ stats.community_count }}</p>
+  <p>Thực thể cô lập: {{ stats.isolated_entity_count }} · Thành phần liên thông: {{ stats.connected_component_count }} · Thành phần lớn nhất: {{ stats.largest_component_size }}</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Cấp</th><th>Số cộng đồng</th><th>Token báo cáo</th><th>Tỉ lệ so với TS</th><th>Báo cáo low_quality</th></tr></thead>
+      <tbody>
+      {% for level, row in stats.communities_by_paper_level|dictsort %}
+        <tr><td>C{{ level }}</td><td>{{ row.community_count }}</td><td>{{ row.report_tokens }}</td><td>{{ "%.2f"|format(row.ratio_of_chunk_tokens * 100) }}%</td><td>{{ row.low_quality_count }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+<section class="card">
+  <h2>Cộng đồng</h2>
+  <form method="get" class="inline-form">
+    <label for="level">Cấp paper</label>
+    <select name="level" id="level">
+      {% for level in levels %}
+      <option value="{{ level }}" {% if level == selected_level %}selected{% endif %}>C{{ level }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit">Xem cấp</button>
+  </form>
+  {% if communities %}
+  <form method="get" class="inline-form">
+    <input type="hidden" name="level" value="{{ selected_level }}">
+    <label for="community_id">Chọn cộng đồng</label>
+    <select name="community_id" id="community_id">
+      {% for item in communities %}
+      <option value="{{ item.community_id }}" {% if selected_community and selected_community.community_id == item.community_id %}selected{% endif %}>{{ item.title or item.community_id }} · {{ item.n_entities }} thực thể</option>
+      {% endfor %}
+    </select>
+    <button type="submit">Xem báo cáo</button>
+  </form>
+  {% else %}<p class="muted">Chưa có dữ liệu cộng đồng ở cấp này.</p>{% endif %}
+  {% if selected_community %}
+  <article class="card">
+    <h3>{{ selected_community.title }}</h3>
+    <p>{{ selected_community.summary }}</p>
+    <p class="muted">Cấp C{{ selected_community.paper_level }} · {{ selected_community.n_entities }} thực thể · Điểm {{ selected_community.rating }}</p>
+    {% if selected_community.low_quality %}<p class="notice">Báo cáo được đánh dấu low_quality.</p>{% endif %}
+    {% for finding in selected_community.findings or [] %}
+    <p><strong>{{ finding.summary }}</strong> {{ finding.explanation }}</p>
+    {% endfor %}
+  </article>
+  {% endif %}
+</section>
+{% if graph_svg %}
+<section class="card">
+  <h2>Đồ thị con, tối đa 150 thực thể</h2>
+  <div class="graph-view">{{ graph_svg|safe }}</div>
+</section>
+{% endif %}
+<section class="card">
+  <h2>Tra cứu thực thể</h2>
+  <form method="get" class="inline-form">
+    <input type="hidden" name="level" value="{{ selected_level }}">
+    <label for="entity">Tên hoặc mã thực thể</label>
+    <input id="entity" name="entity" value="{{ entity_query }}" required>
+    <button type="submit">Tìm</button>
+  </form>
+  {% for entity in entity_matches %}
+  <article class="context-item">
+    <h3>{{ entity.name }} <span class="muted">({{ entity.type }})</span></h3>
+    <p>{{ entity.description }}</p>
+    {% for relation in entity.relationships %}
+    <p>{{ relation.name }} · {{ relation.description }} · trọng số {{ relation.weight }}</p>
+    {% else %}<p class="muted">Chưa có quan hệ được lưu.</p>{% endfor %}
+  </article>
+  {% endfor %}
+</section>
+{% endblock %}

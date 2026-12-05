@@ -107,13 +107,25 @@ def client(tmp_path):
             "PROCESSED_DIR": processed,
             "EDA_DIR": eda,
             "CHUNK_EVAL_DIR": chunk_eval,
+            "GRAPH_STATS_PATH": tmp_path / "graph_stats.json",
+            "EVALUATION_DIR": tmp_path / "evaluation",
+            "PAPER_REFERENCE_PATH": tmp_path / "paper_reference.json",
+            "ASK_TIMEOUT_SECONDS": 1,
         }
     )
     return app.test_client()
 
 
 def test_all_pages_render_with_podcast_data_and_fake_answers(client):
-    for path in ("/", "/data", "/chunk-size", "/ask", "/healthz"):
+    for path in (
+        "/",
+        "/data",
+        "/chunk-size",
+        "/ask",
+        "/graph",
+        "/evaluation",
+        "/healthz",
+    ):
         assert client.get(path).status_code == 200
     assert b"200 token" in client.get("/chunk-size").data
     assert b"ep_001" in client.get("/data?doc_id=ep_001").data
@@ -135,10 +147,22 @@ def test_missing_result_files_show_friendly_messages(tmp_path):
             "PROCESSED_DIR": tmp_path / "processed",
             "EDA_DIR": tmp_path / "eda",
             "CHUNK_EVAL_DIR": tmp_path / "chunk_eval",
+            "GRAPH_STATS_PATH": tmp_path / "graph_stats.json",
+            "EVALUATION_DIR": tmp_path / "evaluation",
+            "PAPER_REFERENCE_PATH": tmp_path / "paper_reference.json",
+            "ASK_TIMEOUT_SECONDS": 1,
         }
     )
     client = app.test_client()
-    for path in ("/", "/data", "/chunk-size", "/ask", "/healthz"):
+    for path in (
+        "/",
+        "/data",
+        "/chunk-size",
+        "/ask",
+        "/graph",
+        "/evaluation",
+        "/healthz",
+    ):
         assert client.get(path).status_code == 200
     assert b"Ch\xc6\xb0a c\xc3\xb3 th\xe1\xbb\x91ng k\xc3\xaa EDA" in client.get("/data").data
     assert b"Ch\xc6\xb0a c\xc3\xb3 k\xe1\xba\xbft qu\xe1\xba\xa3" in client.get("/chunk-size").data

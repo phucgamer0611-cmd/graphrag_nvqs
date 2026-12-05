@@ -1,0 +1,29 @@
+{% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
+{% if answers %}
+<section class="answer-grid">
+  {% for answer in answers %}
+  <article class="card answer-card">
+    <h2>{{ answer.condition }}</h2>
+    <p>{{ answer.text }}</p>
+    <dl>
+      <dt>Thời gian</dt><dd>{{ "%.3f"|format(answer.seconds) }} giây</dd>
+      <dt>Token ngữ cảnh</dt><dd>{{ answer.ctx_tokens }}</dd>
+      <dt>Số lần gọi mô hình</dt><dd>{{ answer.llm_calls }}</dd>
+    </dl>
+    {% if answer.error %}<p class="notice">{{ answer.error }}</p>{% endif %}
+    <details>
+      <summary>Ngữ cảnh đã dùng</summary>
+      {% for item in answer.context %}
+      <article class="context-item">
+        <h3>{{ item.title }}</h3>
+        <p class="muted">{{ item.kind }}: {{ item.ref_id }}{% if item.score is not none %}, điểm {{ item.score }}{% endif %}</p>
+        <p>{{ item.text }}</p>
+      </article>
+      {% else %}
+      <p>Không có ngữ cảnh.</p>
+      {% endfor %}
+    </details>
+  </article>
+  {% endfor %}
+</section>
+{% endif %}

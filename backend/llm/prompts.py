@@ -123,6 +123,19 @@ def final_answer_messages(question: str, context: str) -> list[dict[str, str]]:
     ]
 
 
+def normal_answer_messages(question: str) -> list[dict[str, str]]:
+    return [
+        {
+            "role": "system",
+            "content": (
+                "Answer the question in English using your internal knowledge only. "
+                "Do not imply that you consulted source documents. State uncertainty when needed."
+            ),
+        },
+        {"role": "user", "content": f"Question:\n{question}"},
+    ]
+
+
 def map_summary_messages(question: str, context: str) -> list[dict[str, str]]:
     return [
         {

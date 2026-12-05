@@ -36,4 +36,6 @@ class Service(Protocol):
 
 
 def get_service() -> Service:
-    raise NotImplementedError("Prompt 2 sẽ cài đặt hàm này")
+    from backend.service_impl import create_service
+
+    return create_service()

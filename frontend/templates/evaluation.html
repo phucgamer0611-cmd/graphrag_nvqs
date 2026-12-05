@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Đánh giá | GraphRAG Podcast{% endblock %}
+{% block content %}
+<h1>Đánh giá Thí nghiệm 1</h1>
+{% for message in messages %}<p class="notice">{{ message }}</p>{% endfor %}
+{% if summary %}
+<section class="card">
+  <h2>Tỉ lệ thắng theo cặp điều kiện</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Cặp</th><th>Tiêu chí</th><th>Thắng</th><th>Thua</th><th>Hòa</th><th>Tỉ lệ thắng</th><th>Khoảng tham chiếu bài báo</th></tr></thead>
+      <tbody>
+      {% for row in summary.pairwise %}
+      <tr>
+        <td>{{ row.condition_a }} so với {{ row.condition_b }}</td>
+        <td>{{ row.criterion }}</td>
+        <td>{{ row.wins }}</td><td>{{ row.losses }}</td><td>{{ row.ties }}</td>
+        <td>{{ "%.1f"|format(row.win_rate * 100) }}%</td>
+        <td>{{ row.paper_range or "Chưa có số liệu tương ứng" }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% if reference and reference.verified is sameas false %}
+<p class="notice">Số liệu trong paper_reference.json chưa được xác minh với PDF.</p>
+{% endif %}
+{% if report_html %}
+<section class="card report"><h2>Báo cáo chi tiết</h2>{{ report_html|safe }}</section>
+{% endif %}
+{% endblock %}

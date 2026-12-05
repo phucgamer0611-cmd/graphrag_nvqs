@@ -163,3 +163,33 @@ def test_extract_chunk_repairs_invalid_json_before_caching(tmp_path):
     assert [entity["name"] for entity in result["entities"]] == ["Công dân"]
     assert llm.calls == 2
     assert "Sửa kết quả trích xuất" in fake.arguments[1]["messages"][0]["content"]
+
+
+def test_extract_chunk_keeps_valid_entities_and_skips_malformed_relationships(tmp_path):
+    payload = _payload(
+        entities=[
+            {"name": "Hội đồng", "type": "cơ quan", "description": "Cơ quan."},
+            {"name": "Công dân", "type": "nhóm", "description": "Đối tượng."},
+        ],
+        relationships=[
+            {"source": "Hội đồng", "target": "Công dân", "strength": 8},
+            {
+                "source": "Hội đồng",
+                "target": "Công dân",
+                "description": "tổ chức tuyển chọn",
+                "strength": 8,
+            },
+        ],
+    )
+    llm = OllamaClient(client=FakeOllama([payload]), max_retries=0)
+
+    result = extract_chunk(
+        {"chunk_id": "partial", "text": "Hội đồng tổ chức tuyển chọn công dân."},
+        llm,
+        max_gleaning=0,
+        cache_dir=tmp_path,
+    )
+
+    assert len(result["entities"]) == 2
+    assert len(result["relationships"]) == 1
+    assert result["skipped_relationship_count"] == 1

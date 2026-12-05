@@ -64,7 +64,7 @@ def parse_json_object(response: str) -> dict[str, Any]:
     raise ValueError(f"Không phân tích được object JSON của mô hình: {last_error}")
 
 
-def _validate_extraction(value: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+def _validate_extraction(value: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("JSON trích xuất phải là một object.")
     entities = value.get("entities", [])
@@ -92,20 +92,25 @@ def _validate_extraction(value: dict[str, Any]) -> dict[str, list[dict[str, Any]
     checked_relationships = []
     seen_relationships = set()
     entity_names = {entity["name"] for entity in checked_entities}
+    skipped_relationship_count = int(value.get("skipped_relationship_count", 0))
     for relationship in relationships:
         if not isinstance(relationship, dict):
-            raise ValueError("Mỗi quan hệ phải là một object.")
+            skipped_relationship_count += 1
+            continue
         source = str(relationship.get("source", "")).strip()
         target = str(relationship.get("target", "")).strip()
         description = str(relationship.get("description", "")).strip()
         if not source or not target or not description:
-            raise ValueError("Mỗi quan hệ cần source, target và description.")
+            skipped_relationship_count += 1
+            continue
         try:
             strength = float(relationship.get("strength", relationship.get("weight", 1)))
-        except (TypeError, ValueError) as error:
-            raise ValueError("strength của quan hệ phải là số từ 1 đến 10.") from error
+        except (TypeError, ValueError):
+            skipped_relationship_count += 1
+            continue
         if not 1 <= strength <= 10:
-            raise ValueError("strength của quan hệ phải nằm trong khoảng 1 đến 10.")
+            skipped_relationship_count += 1
+            continue
         signature = (
             normalize_entity_key(source),
             normalize_entity_key(target),
@@ -125,7 +130,10 @@ def _validate_extraction(value: dict[str, Any]) -> dict[str, list[dict[str, Any]
                 "endpoints_missing": source not in entity_names or target not in entity_names,
             }
         )
-    return {"entities": checked_entities, "relationships": checked_relationships}
+    result = {"entities": checked_entities, "relationships": checked_relationships}
+    if skipped_relationship_count:
+        result["skipped_relationship_count"] = skipped_relationship_count
+    return result
 
 
 def _cache_key(chunk: dict[str, Any], model: str, language: str, max_gleaning: int) -> str:
@@ -158,7 +166,7 @@ def extract_chunk(
         cached = json.loads(cache_path.read_text(encoding="utf-8"))
         return _validate_extraction(cached)
 
-    result = {"entities": [], "relationships": []}
+    result = {"entities": [], "relationships": [], "skipped_relationship_count": 0}
     entity_keys: set[str] = set()
     relationship_keys: set[tuple[str, str, str]] = set()
     for round_index in range(max_gleaning + 1):
@@ -202,7 +210,10 @@ def extract_chunk(
                 result["relationships"].append(relationship)
                 relationship_keys.add(signature)
                 added += 1
+        result["skipped_relationship_count"] += int(parsed.get("skipped_relationship_count", 0))
         if round_index and added == 0:
             break
+    if not result["skipped_relationship_count"]:
+        result.pop("skipped_relationship_count")
     cache_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     return result

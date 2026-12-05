@@ -199,7 +199,7 @@ def _extract_all(
     output_path: Path,
     error_path: Path,
     max_gleaning: int,
-) -> tuple[dict[str, dict[str, Any]], int, int]:
+) -> tuple[dict[str, dict[str, Any]], int, int, int]:
     existing_rows = _read_jsonl(output_path) if output_path.is_file() else []
     existing = {row["chunk_id"]: row for row in existing_rows}
     errors_by_chunk = {
@@ -255,6 +255,12 @@ def _extract_all(
             else:
                 calls_for_chunk = llm.calls - calls_before
                 calls_done += calls_for_chunk
+                skipped_relationship_count = int(extracted.get("skipped_relationship_count", 0))
+                if skipped_relationship_count:
+                    print(
+                        f"Chunk {chunk_id}: bỏ qua {skipped_relationship_count} quan hệ "
+                        "không hợp lệ; giữ lại phần trích xuất còn lại."
+                    )
                 updated[chunk_id] = {
                     "chunk_id": chunk_id,
                     **extracted,
@@ -274,11 +280,21 @@ def _extract_all(
                 f"báo cáo cộng đồng khoảng {estimate['estimated_report_calls']}-"
                 f"{estimate['report_call_upper_bound']})."
             )
-    return {
-        chunk_id: {"entities": row["entities"], "relationships": row["relationships"]}
-        for chunk_id, row in updated.items()
-        if chunk_id in chunk_ids
-    }, len(errors_by_chunk), calls_done
+    skipped_relationships = sum(
+        int(updated[chunk_id].get("skipped_relationship_count", 0))
+        for chunk_id in chunk_ids
+        if chunk_id in updated
+    )
+    return (
+        {
+            chunk_id: {"entities": row["entities"], "relationships": row["relationships"]}
+            for chunk_id, row in updated.items()
+            if chunk_id in chunk_ids
+        },
+        len(errors_by_chunk),
+        calls_done,
+        skipped_relationships,
+    )
 
 
 def _write_stats(client: Neo4jClient, stats: dict[str, Any]) -> None:
@@ -398,7 +414,12 @@ def run_pipeline(
         extractions: dict[str, dict[str, Any]] = {}
         if step_index <= STEPS.index("extract"):
             started_step = time.perf_counter()
-            extractions, error_count, extraction_calls_total = _extract_all(
+            (
+                extractions,
+                error_count,
+                extraction_calls_total,
+                skipped_relationship_count,
+            ) = _extract_all(
                 chunks,
                 llm_client,
                 config.GRAPH_CACHE_DIR / "extractions",
@@ -411,6 +432,7 @@ def run_pipeline(
                 "extracted_chunks": len(extractions),
                 "error_count": error_count,
                 "llm_calls": extraction_calls_total,
+                "skipped_relationship_count": skipped_relationship_count,
                 "seconds": time.perf_counter() - started_step,
             }
             _save_state(state_path, state)
@@ -479,6 +501,9 @@ def run_pipeline(
             "low_quality_report_count": report_result.get(
                 "low_quality_report_count",
                 state["steps"].get("reports", {}).get("low_quality_report_count", 0),
+            ),
+            "skipped_extraction_relationships": state["steps"].get("extract", {}).get(
+                "skipped_relationship_count", 0
             ),
             "report_tokens_by_level": report_result.get("report_tokens_by_level", {}),
             "graph_algorithm": community_result.get("algorithm")

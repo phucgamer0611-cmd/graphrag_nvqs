@@ -379,7 +379,7 @@ def test_extraction_refreshes_rows_without_a_matching_cache_key(tmp_path):
     )
     llm = Llm()
 
-    extractions, errors, calls = _extract_all(
+    extractions, errors, calls, skipped = _extract_all(
         [{"chunk_id": "c1", "text": "Nội dung mới"}],
         llm,
         tmp_path / "cache",
@@ -390,6 +390,7 @@ def test_extraction_refreshes_rows_without_a_matching_cache_key(tmp_path):
 
     assert errors == 0
     assert calls == 2
+    assert skipped == 0
     assert llm.calls == 1
     assert extractions["c1"]["entities"][0]["name"] == "Mới"
 

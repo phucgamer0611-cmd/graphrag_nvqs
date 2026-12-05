@@ -7,3 +7,4 @@ __pycache__/
 data/raw/*.pdf
 data/processed/vector_cache/
 neo4j/
+docs/prompts

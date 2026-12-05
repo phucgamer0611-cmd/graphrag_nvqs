@@ -71,6 +71,24 @@ def test_embedding_cache_works_with_offline_hash_vectors(tmp_path):
     assert client.calls == 1
 
 
+def test_embedding_requests_are_batched_for_limited_memory(tmp_path):
+    class HashVectorClient:
+        def __init__(self):
+            self.batch_lengths = []
+
+        def embed(self, model, input):
+            self.batch_lengths.append(len(input))
+            vectors = [[float(len(text)), 1.0] for text in input]
+            return type("Response", (), {"embeddings": vectors})()
+
+    client = HashVectorClient()
+    vectors = OllamaEmbedder(cache_dir=tmp_path, client=client).embed(
+        [f"text {index}" for index in range(33)]
+    )
+    assert vectors.shape == (33, 2)
+    assert client.batch_lengths == [32, 1]
+
+
 def test_validate_questions_requires_schema_and_known_article_ids(tmp_path):
     path = tmp_path / "questions.csv"
     path.write_text("question,article_id\nWhat?,1\n", encoding="utf-8")

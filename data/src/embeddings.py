@@ -11,6 +11,8 @@ import httpx
 
 import config
 
+BATCH_SIZE = 32
+
 
 def content_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -44,25 +46,31 @@ class OllamaEmbedder:
                 missing.setdefault(key, text)
 
         if missing:
-            try:
-                response = self.client.embed(model=self.model, input=list(missing.values()))
-            except (ollama.ResponseError, httpx.HTTPError) as error:
-                raise RuntimeError(
-                    f"Không thể tạo embedding bằng Ollama ({self.model}) tại {config.OLLAMA_HOST}: {error}"
-                ) from error
-            returned_vectors = response.embeddings
-            if len(returned_vectors) != len(missing):
-                raise RuntimeError("Ollama trả về số vector không khớp số văn bản yêu cầu.")
-            for (key, text), vector in zip(missing.items(), returned_vectors):
-                if len(vector) == 0:
-                    raise RuntimeError(f"Ollama trả vector rỗng cho nội dung hash {key}.")
-                as_list = [float(value) for value in vector]
-                (model_cache_dir / f"{key}.json").write_text(
-                    json.dumps(as_list), encoding="utf-8"
-                )
-                for index, original in enumerate(texts):
-                    if content_hash(original) == key:
-                        vectors[index] = as_list
+            missing_items = list(missing.items())
+            for offset in range(0, len(missing_items), BATCH_SIZE):
+                batch = missing_items[offset : offset + BATCH_SIZE]
+                try:
+                    response = self.client.embed(
+                        model=self.model,
+                        input=[text for _, text in batch],
+                    )
+                except (ollama.ResponseError, httpx.HTTPError) as error:
+                    raise RuntimeError(
+                        f"Không thể tạo embedding bằng Ollama ({self.model}) tại {config.OLLAMA_HOST}: {error}"
+                    ) from error
+                returned_vectors = response.embeddings
+                if len(returned_vectors) != len(batch):
+                    raise RuntimeError("Ollama trả về số vector không khớp số văn bản yêu cầu.")
+                for (key, _), vector in zip(batch, returned_vectors):
+                    if len(vector) == 0:
+                        raise RuntimeError(f"Ollama trả vector rỗng cho nội dung hash {key}.")
+                    as_list = [float(value) for value in vector]
+                    (model_cache_dir / f"{key}.json").write_text(
+                        json.dumps(as_list), encoding="utf-8"
+                    )
+                    for index, original in enumerate(texts):
+                        if content_hash(original) == key:
+                            vectors[index] = as_list
 
         dimensions = {len(vector) for vector in vectors if vector is not None}
         if len(dimensions) != 1 or any(vector is None for vector in vectors):

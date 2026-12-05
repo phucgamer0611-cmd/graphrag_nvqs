@@ -1,0 +1,33 @@
+# Dành cho Python 3.15 trên Windows 64-bit.
+# Đã kiểm tra: mọi gói dưới đây (và gói phụ thuộc) có sẵn wheel cho cp315 win_amd64, không cần trình biên dịch C.
+# Cài:  python -m venv .venv ; .\.venv\Scripts\Activate.ps1 ; python -m pip install -U pip ; pip install -r requirements.txt
+
+# ---- Chung ----
+python-dotenv>=1.0
+numpy>=2.0
+pandas>=2.2
+scipy>=1.13
+tqdm>=4.66
+tabulate>=0.9
+
+# ---- Data: đọc PDF, EDA, vẽ biểu đồ ----
+pymupdf>=1.24
+matplotlib>=3.9
+
+# ---- Backend: mô hình local, đồ thị, cơ sở dữ liệu ----
+ollama>=0.4
+networkx>=3.2
+neo4j>=5.20,<6          # cùng dòng 5.x với image Neo4j 5 trong Docker
+python-igraph>=0.11     # cùng leidenalg: Leiden thật, thay cho Louvain của networkx
+leidenalg>=0.10
+
+# ---- Frontend ----
+flask>=3.0
+markdown>=3.5
+waitress>=3.0
+
+# ---- Kiểm thử ----
+pytest>=8.0
+
+# ---- Tùy chọn: MCP server để agent Copilot gọi công cụ đánh giá như tool thật ----
+# mcp>=1.0

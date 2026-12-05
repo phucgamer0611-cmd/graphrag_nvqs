@@ -324,11 +324,12 @@ def test_communities_at_level_skips_child_relationship_query_for_single_level():
 def test_estimator_counts_uncached_chunks_and_honors_resume_step(tmp_path):
     chunks = [{"chunk_id": "c1", "text": "Một đoạn văn."}]
     empty = estimate_llm_calls(chunks, cache_dir=tmp_path)
-    assert empty["extraction_call_upper_bound"] == 2
+    assert empty["estimated_extraction_calls"] == 2
+    assert empty["extraction_call_upper_bound"] == 6
     assert empty["estimated_report_calls"] == 10
     assert empty["estimated_total_calls"] == 12
     assert empty["report_call_upper_bound"] == 30
-    assert empty["llm_call_upper_bound"] == 32
+    assert empty["llm_call_upper_bound"] == 36
     resumed = estimate_llm_calls(chunks, from_step="reports", cache_dir=tmp_path)
     assert resumed["extraction_call_upper_bound"] == 0
 

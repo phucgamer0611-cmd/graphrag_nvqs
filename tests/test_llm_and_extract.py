@@ -132,7 +132,8 @@ def test_extract_chunk_stops_after_empty_gleaning_and_rejects_bad_items(tmp_path
         cache_dir=tmp_path,
     ) == {"entities": [], "relationships": []}
     assert llm.calls == 2
-    malformed = FakeOllama(['{"entities": [{"name": "", "type": "x"}], "relationships": []}'])
+    invalid = '{"entities": [{"name": "", "type": "x"}], "relationships": []}'
+    malformed = FakeOllama([invalid, invalid, invalid])
     with pytest.raises(ValueError, match="name và type"):
         extract_chunk(
             {"chunk_id": "bad", "text": "x"},
@@ -140,3 +141,25 @@ def test_extract_chunk_stops_after_empty_gleaning_and_rejects_bad_items(tmp_path
             max_gleaning=0,
             cache_dir=tmp_path,
         )
+    assert len(malformed.arguments) == 3
+
+
+def test_extract_chunk_repairs_invalid_json_before_caching(tmp_path):
+    fake = FakeOllama(
+        [
+            "not json",
+            _payload(entities=[{"name": "Công dân", "type": "nhóm", "description": "Người."}]),
+        ]
+    )
+    llm = OllamaClient(client=fake, max_retries=0)
+
+    result = extract_chunk(
+        {"chunk_id": "repair", "text": "Công dân thực hiện nghĩa vụ."},
+        llm,
+        max_gleaning=0,
+        cache_dir=tmp_path,
+    )
+
+    assert [entity["name"] for entity in result["entities"]] == ["Công dân"]
+    assert llm.calls == 2
+    assert "Sửa kết quả trích xuất" in fake.arguments[1]["messages"][0]["content"]

@@ -11,7 +11,7 @@ import config
 from backend.graph.neo4j_client import Neo4jClient
 from backend.indexing.build_graph import merge_extractions, write_graph
 from backend.indexing.communities import build_communities
-from backend.indexing.extract import _cache_key, extract_chunk
+from backend.indexing.extract import EXTRACTION_REPAIR_RETRIES, _cache_key, extract_chunk
 from backend.indexing.reports import COMMUNITY_REPORT_RETRIES, generate_community_reports
 from backend.llm.ollama_client import OllamaClient
 from data.src.embeddings import OllamaEmbedder
@@ -135,7 +135,8 @@ def estimate_llm_calls(
                 cached_entity_count += len(
                     json.loads(path.read_text(encoding="utf-8")).get("entities", [])
                 )
-    extraction_calls = uncached * (max_gleaning + 1)
+    estimated_extraction_calls = uncached * (max_gleaning + 1)
+    extraction_call_upper_bound = estimated_extraction_calls * (EXTRACTION_REPAIR_RETRIES + 1)
     if STEPS.index(from_step) <= STEPS.index("reports"):
         estimated_communities = max(
             1,
@@ -146,12 +147,12 @@ def estimate_llm_calls(
     else:
         report_calls = 0
         report_call_upper_bound = 0
-    extraction_call_upper_bound = extraction_calls
     return {
         "chunks_to_extract": uncached,
+        "estimated_extraction_calls": estimated_extraction_calls,
         "extraction_call_upper_bound": extraction_call_upper_bound,
         "estimated_report_calls": report_calls,
-        "estimated_total_calls": extraction_calls + report_calls,
+        "estimated_total_calls": estimated_extraction_calls + report_calls,
         "report_call_upper_bound": report_call_upper_bound,
         "llm_call_upper_bound": extraction_call_upper_bound + report_call_upper_bound,
     }
@@ -336,7 +337,8 @@ def run_pipeline(
     estimate = estimate_llm_calls(chunks, from_step=from_step)
     print(
         "Ước lượng lượt gọi LLM trước khi chạy: "
-        f"trích xuất tối đa {estimate['extraction_call_upper_bound']}, "
+        f"trích xuất khoảng {estimate['estimated_extraction_calls']}-"
+        f"{estimate['extraction_call_upper_bound']}, "
         f"tóm tắt cộng đồng khoảng {estimate['estimated_report_calls']} lần nếu hợp lệ ngay "
         f"(tối đa khoảng {estimate['report_call_upper_bound']} nếu cần 2 lần sửa), "
         f"tổng khoảng {estimate['estimated_total_calls']}-{estimate['llm_call_upper_bound']}."

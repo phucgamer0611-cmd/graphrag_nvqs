@@ -8,8 +8,9 @@ from pathlib import Path
 from typing import Any
 
 import config
-from backend.llm.prompts import extraction_messages
+from backend.llm.prompts import extraction_messages, extraction_repair_messages
 
+EXTRACTION_REPAIR_RETRIES = 2
 
 def normalize_entity_key(name: str) -> str:
     normalized = unicodedata.normalize("NFC", " ".join(name.split())).lower()
@@ -64,6 +65,8 @@ def parse_json_object(response: str) -> dict[str, Any]:
 
 
 def _validate_extraction(value: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    if not isinstance(value, dict):
+        raise ValueError("JSON trích xuất phải là một object.")
     entities = value.get("entities", [])
     relationships = value.get("relationships", [])
     if not isinstance(entities, list) or not isinstance(relationships, list):
@@ -159,16 +162,30 @@ def extract_chunk(
     entity_keys: set[str] = set()
     relationship_keys: set[tuple[str, str, str]] = set()
     for round_index in range(max_gleaning + 1):
+        existing_entities = [item["name"] for item in result["entities"]] if round_index else None
+        existing_relationships = result["relationships"] if round_index else None
         messages = extraction_messages(
             text,
             language=language,
-            existing_entities=[item["name"] for item in result["entities"]]
-            if round_index
-            else None,
-            existing_relationships=result["relationships"] if round_index else None,
+            existing_entities=existing_entities,
+            existing_relationships=existing_relationships,
         )
-        raw = llm.chat(messages, json_mode=True, temperature=0.0, num_predict=2048)
-        parsed = _validate_extraction(parse_json_object(raw) if isinstance(raw, str) else raw)
+        for repair_attempt in range(EXTRACTION_REPAIR_RETRIES + 1):
+            raw = llm.chat(messages, json_mode=True, temperature=0.0, num_predict=4096)
+            try:
+                parsed = _validate_extraction(parse_json_object(raw) if isinstance(raw, str) else raw)
+                break
+            except ValueError as error:
+                if repair_attempt >= EXTRACTION_REPAIR_RETRIES:
+                    raise
+                messages = extraction_repair_messages(
+                    text,
+                    raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False),
+                    str(error),
+                    existing_entities=existing_entities,
+                    existing_relationships=existing_relationships,
+                    language=language,
+                )
         added = 0
         for entity in parsed["entities"]:
             if entity["key"] not in entity_keys:

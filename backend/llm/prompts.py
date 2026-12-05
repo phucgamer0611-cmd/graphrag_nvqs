@@ -68,6 +68,37 @@ def extraction_messages(
     ]
 
 
+def extraction_repair_messages(
+    chunk_text: str,
+    previous_response: str,
+    validation_error: str,
+    *,
+    existing_entities: list[str] | None = None,
+    existing_relationships: list[dict[str, str]] | None = None,
+    language: str = "Vietnamese",
+) -> list[dict[str, str]]:
+    return [
+        {
+            "role": "system",
+            "content": (
+                "Sửa kết quả trích xuất thành đúng một JSON object có entities và relationships. "
+                "Mỗi entity cần name, type, description; mỗi relationship cần source, target, "
+                "description, strength là số từ 1 đến 10. Chỉ giữ thông tin được văn bản hỗ trợ, "
+                "không cắt cụt JSON và không thêm markdown. "
+                f"Viết mô tả bằng {language}."
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"{extraction_user_prompt(chunk_text, existing_entities=existing_entities, existing_relationships=existing_relationships)}\n\n"
+                f"Lỗi cần sửa: {validation_error}\n\n"
+                f"Kết quả JSON cần sửa:\n{previous_response}"
+            ),
+        },
+    ]
+
+
 def final_answer_messages(question: str, context: str, language: str = "Vietnamese") -> list[dict[str, str]]:
     return [
         {

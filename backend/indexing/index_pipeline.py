@@ -312,6 +312,7 @@ def estimate_indexing_time(
     extraction_step = steps.get("extract", {})
     reports_step = steps.get("reports", {})
     chunk_step = steps.get("chunks", {})
+    pilot_metrics = sample_state.get("pilot_metrics", {})
     sample_communities = int(steps.get("communities", {}).get("community_count", 0))
     cache_path = cache_dir or config.GRAPH_CACHE_DIR / "extractions"
     calls = estimate_llm_calls(
@@ -322,6 +323,10 @@ def estimate_indexing_time(
     )
     projected_communities = calls["estimated_communities"]
     extraction_seconds_per_chunk = float(extraction_step.get("seconds", 0)) / sample_chunks
+    if extraction_seconds_per_chunk < 1:
+        extraction_seconds_per_chunk = float(
+            pilot_metrics.get("measured_extraction_seconds_per_chunk", 0)
+        )
     embedding_seconds_per_chunk = float(chunk_step.get("seconds", 0)) / sample_chunks
     report_count = int(reports_step.get("report_count", 0))
     report_seconds_per_community = (
@@ -332,8 +337,11 @@ def estimate_indexing_time(
         + embedding_seconds_per_chunk * len(chunks)
         + report_seconds_per_community * projected_communities
     )
-    completed_sample_calls = sum(
-        int(item.get("llm_calls", 0)) for item in steps.values()
+    completed_sample_calls = max(
+        int(pilot_metrics.get("llm_calls", 0)),
+        sum(
+            int(item.get("llm_calls", 0)) for item in steps.values()
+        ),
     )
     return {
         **calls,
@@ -350,6 +358,64 @@ def estimate_indexing_time(
         "estimated_seconds": estimated_seconds,
         "estimated_hours": estimated_seconds / 3600,
     }
+
+
+def _pilot_snapshot(state: dict[str, Any]) -> dict[str, Any]:
+    steps = {
+        name: dict(step)
+        for name, step in state.get("steps", {}).items()
+    }
+    sample_chunks = max(1, int(state.get("chunk_count", 0)))
+    extraction_seconds_per_chunk = (
+        float(steps.get("extract", {}).get("seconds", 0)) / sample_chunks
+    )
+    previous_pilot = state.get("pilot_metrics", {})
+    if extraction_seconds_per_chunk < 1:
+        extraction_seconds_per_chunk = _fallback_extraction_seconds_per_chunk(
+            previous_pilot,
+            steps,
+            sample_chunks,
+        )
+    return {
+        "chunk_count": int(state.get("chunk_count", 0)),
+        "community_count": int(
+            steps.get("communities", {}).get("community_count", 0)
+        ),
+        "llm_calls": sum(
+            int(step.get("llm_calls", 0)) for step in steps.values()
+        ),
+        "embedding_requests": int(
+            steps.get("chunks", {}).get("embedding_requests", 0)
+        ),
+        "elapsed_seconds": sum(
+            float(step.get("seconds", 0)) for step in steps.values()
+        ),
+        "steps": steps,
+        "measured_extraction_seconds_per_chunk": extraction_seconds_per_chunk,
+    }
+
+
+def _fallback_extraction_seconds_per_chunk(
+    previous_pilot: dict[str, Any],
+    current_steps: dict[str, Any],
+    sample_chunks: int,
+) -> float:
+    previous_measurement = float(
+        previous_pilot.get("measured_extraction_seconds_per_chunk", 0)
+    )
+    if previous_measurement > 0:
+        return previous_measurement
+    previous_elapsed_per_chunk = (
+        float(previous_pilot.get("elapsed_seconds", 0))
+        / max(1, int(previous_pilot.get("chunk_count", 0)))
+    )
+    current_non_extraction = (
+        float(current_steps.get("chunks", {}).get("seconds", 0))
+        + float(current_steps.get("graph", {}).get("seconds", 0))
+        + float(current_steps.get("communities", {}).get("seconds", 0))
+        + float(current_steps.get("reports", {}).get("seconds", 0))
+    ) / max(1, sample_chunks)
+    return max(0, previous_elapsed_per_chunk - current_non_extraction)
 
 
 def _write_stats(
@@ -479,6 +545,7 @@ def run_pipeline(
     if limit_chunks is not None and limit_chunks < 1:
         raise ValueError("--limit-chunks must be positive.")
     chunks = load_chunks()
+    source_chunk_count = len(chunks)
     if limit_chunks is not None:
         chunks = chunks[:limit_chunks]
     fingerprint = _source_fingerprint(chunks)
@@ -502,22 +569,12 @@ def run_pipeline(
                     "The paper600 source changed; restart from --from-step chunks."
                 )
             print("Paper600 source changed; replacing the previous graph before indexing.")
-            previous_steps = state.get("steps", {})
-            pilot_metrics = {
-                "chunk_count": int(state.get("chunk_count", 0)),
-                "community_count": int(
-                    previous_steps.get("communities", {}).get("community_count", 0)
-                ),
-                "llm_calls": sum(
-                    int(item.get("llm_calls", 0)) for item in previous_steps.values()
-                ),
-                "embedding_requests": int(
-                    previous_steps.get("chunks", {}).get("embedding_requests", 0)
-                ),
-                "elapsed_seconds": sum(
-                    float(item.get("seconds", 0)) for item in previous_steps.values()
-                ),
-            }
+            pilot_metrics = state.get("pilot_metrics", {})
+            if (
+                int(state.get("chunk_count", 0)) <= 3
+                and state.get("steps", {}).get("reports", {}).get("done")
+            ):
+                pilot_metrics = _pilot_snapshot(state)
             graph_client.reset_project_graph()
             state = {"steps": {}, "pilot_metrics": pilot_metrics}
         step = from_step if from_step != "chunks" else _resume_step(state, fingerprint)
@@ -633,6 +690,22 @@ def run_pipeline(
             }
             _save_state(state_path, state)
 
+        if limit_chunks is not None and len(chunks) < source_chunk_count:
+            previous_pilot = state.get("pilot_metrics", {})
+            state["pilot_metrics"] = _pilot_snapshot(state)
+            if (
+                state["pilot_metrics"]["measured_extraction_seconds_per_chunk"] < 1
+                and previous_pilot.get("elapsed_seconds")
+            ):
+                state["pilot_metrics"]["measured_extraction_seconds_per_chunk"] = (
+                    _fallback_extraction_seconds_per_chunk(
+                        previous_pilot,
+                        state["steps"],
+                        int(state["pilot_metrics"]["chunk_count"]),
+                    )
+                )
+            _save_state(state_path, state)
+
         pilot_metrics = state.get("pilot_metrics", {})
         result = _write_stats(
             graph_client,
@@ -646,7 +719,7 @@ def run_pipeline(
                 "llm_calls": sum(
                     int(item.get("llm_calls", 0))
                     for item in state["steps"].values()
-                ) + int(pilot_metrics.get("llm_calls", 0)),
+                ),
                 "elapsed_seconds": sum(
                     float(item.get("seconds", 0)) for item in state["steps"].values()
                 ) + float(pilot_metrics.get("elapsed_seconds", 0)),

@@ -177,3 +177,28 @@ def test_estimator_uses_cache_and_measured_sample_timing(tmp_path):
     timed = estimate_indexing_time(chunks * 2, sample_state, cache_dir=tmp_path)
     assert timed["estimated_seconds"] == 90
     assert timed["estimated_hours"] > 0
+
+
+def test_estimator_retains_extraction_timing_when_pilot_cache_is_reused(tmp_path):
+    chunks = [{"chunk_id": f"full-{index}", "text": f"Transcript {index}"} for index in range(6)]
+    sample_state = {
+        "chunk_count": 3,
+        "steps": {
+            "chunks": {"seconds": 0.1, "embedding_requests": 0},
+            "extract": {"seconds": 0.1, "llm_calls": 16},
+            "communities": {"community_count": 22, "seconds": 1},
+            "reports": {"seconds": 100, "report_count": 22, "llm_calls": 22},
+        },
+        "pilot_metrics": {
+            "chunk_count": 3,
+            "llm_calls": 38,
+            "elapsed_seconds": 188.7,
+            "measured_extraction_seconds_per_chunk": 28,
+        },
+    }
+
+    estimate = estimate_indexing_time(chunks, sample_state, cache_dir=tmp_path)
+
+    assert estimate["measured_extraction_seconds_per_chunk"] == 28
+    assert estimate["completed_pilot_calls"] == 38
+    assert estimate["estimated_seconds"] > 6 * 28

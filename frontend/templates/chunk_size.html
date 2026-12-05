@@ -1,21 +1,24 @@
 {% extends "base.html" %}
-{% block title %}Chọn chunk size | GraphRAG NVQS{% endblock %}
+{% block title %}Kích thước chunk | GraphRAG{% endblock %}
 {% block content %}
 <h1>Đánh giá kích thước chunk</h1>
 {% for message in messages %}<p class="notice">{{ message }}</p>{% endfor %}
 {% if selection %}
 <section class="card selected">
-  <h2>Kích thước được chọn: {{ selection.chunk_size }} ký tự</h2>
+  <h2>Kích thước được chọn: {{ selection.chunk_size }} token</h2>
   <p>{{ selection.rationale }}</p>
-  <p>Hit rate@{{ selection.k }}: {{ "%.4f"|format(selection.hit_rate) }}, MRR@{{ selection.k }}: {{ "%.4f"|format(selection.mrr) }}</p>
-  {% if selection.equivalent_sizes %}<p>Kích thước không khác biệt có ý nghĩa: {{ selection.equivalent_sizes|join(", ") }}</p>{% endif %}
-  {% if selection.missed_article_ids %}<p>Điều bị trượt: {{ selection.missed_article_ids|join(", ") }}</p>{% endif %}
+  <p>Hit@{{ selection.k }}: {{ "%.4f"|format(selection.hit_rate) }},
+    MRR@{{ selection.k }}: {{ "%.4f"|format(selection.mrr) }}</p>
+  <p>Khoảng tin cậy 95% Hit: {{ selection.hit_rate_ci_95[0] }} đến {{ selection.hit_rate_ci_95[1] }};
+    MRR: {{ selection.mrr_ci_95[0] }} đến {{ selection.mrr_ci_95[1] }}</p>
+  {% if selection.equivalent_sizes %}<p>Các kích thước tương đương về thống kê: {{ selection.equivalent_sizes|join(", ") }} token</p>{% endif %}
+  <p>Số câu được người duyệt: {{ selection.reviewed_count }} / {{ selection.question_count }}</p>
 </section>
 {% endif %}
 {% if rows %}
 <section class="chart-grid">
-  <figure><img src="{{ url_for('main.chunk_figure', filename='hit_rate.png') }}" alt="Hit rate theo kích thước chunk"><figcaption>Hit rate</figcaption></figure>
-  <figure><img src="{{ url_for('main.chunk_figure', filename='mrr.png') }}" alt="MRR theo kích thước chunk"><figcaption>MRR</figcaption></figure>
+  <figure><img src="{{ url_for('main.chunk_figure', filename='hit_rate.png') }}" alt="Hit rate theo kích thước chunk"><figcaption>Hit@k</figcaption></figure>
+  <figure><img src="{{ url_for('main.chunk_figure', filename='mrr.png') }}" alt="MRR theo kích thước chunk"><figcaption>MRR@k</figcaption></figure>
 </section>
 <section class="card">
   <h2>Kết quả theo k</h2>
@@ -30,7 +33,7 @@
   </form>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>Chunk size</th><th>Hit rate</th><th>CI 95%</th><th>MRR</th><th>CI 95%</th><th>Số chunk</th><th>Độ dài trung bình</th><th>Lớn nhất</th><th>Thời gian chỉ mục</th></tr></thead>
+      <thead><tr><th>Kích thước (token)</th><th>Hit@k</th><th>Khoảng tin cậy 95%</th><th>MRR@k</th><th>Khoảng tin cậy 95%</th><th>Số chunk</th><th>Ký tự trung bình</th><th>Ký tự tối đa</th><th>Thời gian lập chỉ mục</th></tr></thead>
       <tbody>
         {% for row in rows %}
         <tr class="{% if selection.chunk_size|string == row.chunk_size %}highlight{% endif %}">
@@ -51,13 +54,13 @@
   <h2>Xem trước chunk</h2>
   <form method="get" class="inline-form">
     <input type="hidden" name="k" value="{{ selected_k }}">
-    <label for="dieu">Số Điều</label>
-    <input id="dieu" name="dieu" value="{{ selected_article }}" placeholder="Ví dụ: 41">
+    <label for="doc_id">Mã tập</label>
+    <input id="doc_id" name="doc_id" value="{{ doc_id }}" placeholder="ep_001">
     <button type="submit">Xem</button>
   </form>
-  {% for chunk in article_chunks %}
+  {% for chunk in episode_chunks %}
   <article class="chunk-preview">
-    <h3>{{ chunk.chunk_id }} <span class="muted">({{ chunk.n_chars }} ký tự)</span></h3>
+    <h3>{{ chunk.chunk_id }} <span class="muted">({{ chunk.n_tokens }} token)</span></h3>
     <pre>{{ chunk.text }}</pre>
   </article>
   {% endfor %}

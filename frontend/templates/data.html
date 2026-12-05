@@ -1,32 +1,25 @@
 {% extends "base.html" %}
-{% block title %}Dữ liệu và EDA | GraphRAG NVQS{% endblock %}
+{% block title %}Dữ liệu podcast | GraphRAG{% endblock %}
 {% block content %}
-<h1>Dữ liệu và phân tích khám phá</h1>
+<h1>Dữ liệu podcast và phân tích khám phá</h1>
 {% for message in messages %}<p class="notice">{{ message }}</p>{% endfor %}
 {% if stats %}
 <section class="card">
   <h2>Thống kê dữ liệu</h2>
-  <table>
-    <tbody>
-      <tr><th>Tổng ký tự</th><td>{{ stats.total_chars }}</td></tr>
-      <tr><th>Token ước lượng</th><td>{{ stats.estimated_tokens }}</td></tr>
-      <tr><th>Hệ số ký tự trên token</th><td>{{ stats.chars_per_token }}</td></tr>
-      <tr><th>Số Chương</th><td>{{ stats.chapter_count }}</td></tr>
-      <tr><th>Số Điều</th><td>{{ stats.article_count }}</td></tr>
-      <tr><th>Số khoản</th><td>{{ stats.clause_count }}</td></tr>
-      <tr><th>Số điểm</th><td>{{ stats.point_count }}</td></tr>
-      <tr><th>Điều dài hơn 1500 ký tự</th><td>{{ stats.articles_over_1500_chars }}</td></tr>
-      <tr><th>Tỷ lệ Điều có khoản</th><td>{{ "%.1f"|format(stats.clauses_per_article.article_ratio_with_clauses * 100) }}%</td></tr>
-      <tr><th>Tỷ lệ khoản có điểm</th><td>{{ "%.1f"|format(stats.clause_length_chars.ratio_with_points * 100) }}%</td></tr>
-    </tbody>
-  </table>
+  <table><tbody>
+    <tr><th>Số tập</th><td>{{ stats.document_count }}</td></tr>
+    <tr><th>Số ký tự</th><td>{{ stats.total_chars }}</td></tr>
+    <tr><th>Số từ</th><td>{{ stats.total_words }}</td></tr>
+    <tr><th>Token cl100k_base</th><td>{{ stats.total_tokens }}</td></tr>
+    <tr><th>Lượt thoại nhận diện được</th><td>{{ stats.speaker_turns }}</td></tr>
+  </tbody></table>
 </section>
 <section>
-  <h2>Biểu đồ</h2>
+  <h2>Phân bố theo tập</h2>
   <div class="chart-grid">
-    <figure><img src="{{ url_for('main.data_figure', filename='article_lengths.png') }}" alt="Phân phối độ dài Điều"><figcaption>Độ dài Điều</figcaption></figure>
-    <figure><img src="{{ url_for('main.data_figure', filename='clauses_per_article.png') }}" alt="Số khoản mỗi Điều"><figcaption>Số khoản mỗi Điều</figcaption></figure>
-    <figure><img src="{{ url_for('main.data_figure', filename='keyword_frequency.png') }}" alt="Tần suất từ khóa"><figcaption>Từ khóa phổ biến</figcaption></figure>
+    <figure><img src="{{ url_for('main.data_figure', filename='episode_lengths.png') }}" alt="Số ký tự theo tập"><figcaption>Số ký tự mỗi tập</figcaption></figure>
+    <figure><img src="{{ url_for('main.data_figure', filename='episode_tokens.png') }}" alt="Số token theo tập"><figcaption>Số token mỗi tập</figcaption></figure>
+    <figure><img src="{{ url_for('main.data_figure', filename='speaker_turns.png') }}" alt="Lượt thoại nhận diện được"><figcaption>Lượt thoại</figcaption></figure>
   </div>
 </section>
 {% endif %}
@@ -37,25 +30,20 @@
 </section>
 {% endif %}
 <section>
-  <h2>Xem Điều</h2>
+  <h2>Xem nội dung tập</h2>
   <form method="get" class="inline-form">
-    <label for="dieu">Số Điều</label>
-    <input id="dieu" name="dieu" value="{{ search_number }}" placeholder="Ví dụ: 41">
+    <label for="doc_id">Mã tập</label>
+    <input id="doc_id" name="doc_id" value="{{ doc_id }}" placeholder="ep_001">
     <button type="submit">Tìm</button>
   </form>
   {% if search_message %}<p class="notice">{{ search_message }}</p>{% endif %}
-  {% if articles %}
-  <div class="article-list">
-    {% for article in articles %}
-    <article class="card">
-      <h3>Điều {{ article.dieu }}. {{ article.title }}</h3>
-      <p class="muted">{{ article.chuong }}</p>
-      <p>{{ article.text }}</p>
-    </article>
-    {% endfor %}
-  </div>
-  {% elif not messages %}
-  <p class="muted">Chưa có nội dung Điều.</p>
-  {% endif %}
+  {% for document in documents %}
+  <article class="card">
+    <h3>{{ document.doc_id }} · {{ document.title }}</h3>
+    <pre>{{ document.text[:3000] }}{% if document.text|length > 3000 %}…{% endif %}</pre>
+  </article>
+  {% else %}
+  <p class="muted">Chưa có nội dung tập podcast.</p>
+  {% endfor %}
 </section>
 {% endblock %}

@@ -19,7 +19,7 @@ class FakeService:
     def available_conditions(self) -> list[str]:
         return list(CONDITIONS)
 
-    def answer(self, question: str, condition: str) -> Answer:
+    def answer(self, condition: str, question: str) -> Answer:
         if condition not in CONDITIONS:
             raise ValueError(f"Điều kiện không hợp lệ: {condition}")
         started = time.perf_counter()

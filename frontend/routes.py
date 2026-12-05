@@ -1,4 +1,4 @@
-"""Các trang dữ liệu, chunk và hỏi đáp."""
+"""Podcast data, chunk evaluation and question-answering routes."""
 
 import csv
 import html
@@ -44,23 +44,22 @@ def _load_jsonl(path: Path) -> tuple[list[dict[str, Any]], str | None]:
 
 def _data_status() -> list[dict[str, str]]:
     processed_dir = Path(current_app.config["PROCESSED_DIR"])
+    eda_dir = Path(current_app.config["EDA_DIR"])
     eval_dir = Path(current_app.config["CHUNK_EVAL_DIR"])
     steps = []
     for label, path, command in (
-        ("Tiền xử lý", processed_dir / "articles.jsonl", "python -m data.src.preprocess"),
-        ("Chọn chunk size", eval_dir / "selection.json", "python -m data.src.eval_chunk_size"),
-        ("Tạo chunk", processed_dir / "chunks.jsonl", "python -m data.src.build_chunks"),
+        ("Tập podcast", processed_dir / "documents.jsonl", "python -m data.src.load_data"),
+        ("Phân tích dữ liệu", eda_dir / "eda_stats.json", "python -m data.src.eda"),
+        ("Kích thước chunk", eval_dir / "selection.json", "python -m data.src.eval_chunk_size"),
+        ("Dữ liệu chunk", processed_dir / "chunks.jsonl", "python -m data.src.build_chunks"),
     ):
         _, error = _load_jsonl(path) if path.suffix == ".jsonl" else _load_json(path)
         if error:
-            state = "lỗi"
-            guidance = f"Kiểm tra tệp kết quả: {error}"
+            state, guidance = "lỗi", f"Kiểm tra tệp kết quả: {error}"
         elif path.is_file():
-            state = "xong"
-            guidance = str(path)
+            state, guidance = "xong", str(path)
         else:
-            state = "chưa làm"
-            guidance = f"Chạy lệnh: {command}"
+            state, guidance = "chưa làm", f"Chạy lệnh: {command}"
         steps.append({"label": label, "state": state, "guidance": guidance})
     try:
         status = _service().status()
@@ -69,7 +68,7 @@ def _data_status() -> list[dict[str, str]]:
             {
                 "label": "Neo4j",
                 "state": "xong" if neo4j == "ok" else "lỗi",
-                "guidance": "Đã kết nối." if neo4j == "ok" else "Kiểm tra cấu hình và dịch vụ Neo4j ở prompt tiếp theo.",
+                "guidance": "Đã kết nối." if neo4j == "ok" else "Kiểm tra Docker và cấu hình Neo4j.",
             }
         )
     except NotImplementedError:
@@ -77,7 +76,7 @@ def _data_status() -> list[dict[str, str]]:
             {
                 "label": "Neo4j",
                 "state": "chưa làm",
-                "guidance": "Backend Neo4j sẽ được cài đặt ở prompt tiếp theo.",
+                "guidance": "Chưa cấu hình lập chỉ mục đồ thị và dịch vụ Neo4j.",
             }
         )
     return steps
@@ -93,51 +92,53 @@ def data_page():
     processed_dir = Path(current_app.config["PROCESSED_DIR"])
     eda_dir = Path(current_app.config["EDA_DIR"])
     stats, stats_error = _load_json(eda_dir / "eda_stats.json")
-    articles, articles_error = _load_jsonl(processed_dir / "articles.jsonl")
+    documents, documents_error = _load_jsonl(processed_dir / "documents.jsonl")
     report_path = eda_dir / "eda_report.md"
     report_html = ""
     report_error = None
     if report_path.is_file():
         try:
-            report_html = markdown.markdown(html.escape(report_path.read_text(encoding="utf-8")), extensions=["tables"])
+            report_html = markdown.markdown(
+                html.escape(report_path.read_text(encoding="utf-8")),
+                extensions=["tables"],
+            )
         except OSError as error:
             report_error = str(error)
-    search_number = request.args.get("dieu", "").strip().lower()
-    if search_number:
-        preview = [article for article in articles if str(article.get("dieu", "")).lower() == search_number]
-        if not preview:
-            search_message = f"Không tìm thấy Điều {search_number}."
-        else:
-            search_message = ""
+
+    doc_id = request.args.get("doc_id", "").strip()
+    if doc_id:
+        preview = [document for document in documents if document.get("doc_id") == doc_id]
+        search_message = "" if preview else f"Không tìm thấy tập {doc_id}."
     else:
-        preview = articles[:20]
+        preview = documents[:5]
         search_message = ""
+
     messages = []
     if stats is None:
         messages.append(
-            "Chưa có thống kê EDA. Chạy python -m data.src.eda."
+            "Chưa có thống kê EDA."
             if not stats_error
-            else f"Không đọc được eda_stats.json: {stats_error}"
+            else f"Không đọc được thống kê EDA: {stats_error}"
         )
     if not report_html:
         messages.append(
-            "Chưa có báo cáo EDA. Chạy python -m data.src.eda."
+            "Chưa có báo cáo EDA."
             if not report_error
-            else f"Không đọc được báo cáo: {report_error}"
+            else f"Không đọc được báo cáo EDA: {report_error}"
         )
-    if not articles:
+    if not documents:
         messages.append(
-            "Chưa có articles.jsonl. Chạy python -m data.src.preprocess."
-            if not articles_error
-            else f"Không đọc được dữ liệu Điều: {articles_error}"
+            "Chưa có dữ liệu tập podcast."
+            if not documents_error
+            else f"Không đọc được dữ liệu podcast: {documents_error}"
         )
     return render_template(
         "data.html",
         stats=stats or {},
         report_html=report_html,
-        articles=preview,
+        documents=preview,
         messages=messages,
-        search_number=search_number,
+        doc_id=doc_id,
         search_message=search_message,
     )
 
@@ -163,43 +164,42 @@ def chunk_size_page():
             results_error = str(error)
     try:
         selected_k = int(request.args.get("k", (selection or {}).get("k", 4)))
-    except ValueError:
+    except (TypeError, ValueError):
         selected_k = 4
     filtered_results = [row for row in results if row.get("k") == str(selected_k)]
-    selected_article = request.args.get("dieu", "").strip().lower()
+    doc_id = request.args.get("doc_id", "").strip()
     chunks, chunks_error = _load_jsonl(processed_dir / "chunks.jsonl")
-    article_chunks = [
-        chunk for chunk in chunks if selected_article and str(chunk.get("dieu", "")).lower() == selected_article
+    episode_chunks = [
+        chunk for chunk in chunks if doc_id and chunk.get("doc_id") == doc_id
     ]
+
     messages = []
     if not results:
         messages.append(
-            "Chưa có kết quả đánh giá. Cần duyệt câu hỏi trong questions_suggested.csv, lưu vào questions.csv, "
-            "rồi chạy python -m data.src.eval_chunk_size."
+            "Chưa có kết quả đánh giá chunk."
             if not results_error
             else f"Không đọc được results.csv: {results_error}"
         )
     if selection is None:
         messages.append(
-            "Chưa có chunk size được chọn."
+            "Chưa chọn kích thước chunk."
             if not selection_error
             else f"Không đọc được selection.json: {selection_error}"
         )
     if chunks_error:
         messages.append(f"Không đọc được chunks.jsonl: {chunks_error}")
     elif not chunks:
-        messages.append("Chưa tạo chunks.jsonl. Chạy python -m data.src.build_chunks sau khi có chunk size.")
-    if selected_article and chunks and not article_chunks:
-        messages.append(f"Không tìm thấy chunk của Điều {selected_article}.")
+        messages.append("Chưa tạo chunks.jsonl.")
+    if doc_id and chunks and not episode_chunks:
+        messages.append(f"Không tìm thấy chunk của {doc_id}.")
     return render_template(
         "chunk_size.html",
         selection=selection or {},
         rows=filtered_results,
         selected_k=selected_k,
-        selected_article=selected_article,
-        article_chunks=article_chunks,
+        doc_id=doc_id,
+        episode_chunks=episode_chunks,
         messages=messages,
-        chart_root="/chunk-size/figures",
     )
 
 
@@ -226,7 +226,7 @@ def ask_page():
                 conditions = service.available_conditions()
                 with ThreadPoolExecutor(max_workers=len(conditions) or 1) as executor:
                     futures = [
-                        executor.submit(service.answer, question, condition)
+                        executor.submit(service.answer, condition, question)
                         for condition in conditions
                     ]
                     answers = [future.result() for future in futures]

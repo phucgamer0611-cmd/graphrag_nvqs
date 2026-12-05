@@ -1,0 +1,61 @@
+{
+  "footnote_lines_removed": 78,
+  "footnote_marker_positions_removed": 19,
+  "footnote_lines_examples": [
+    "1 Luật Dân quân tự vệ số 48/2019/QH14 có căn cứ ban hành như sau:",
+    "“Căn cứ Hiến pháp nước Cộng hòa xã hội chủ nghĩa Việt Nam;",
+    "Quốc hội ban hành Luật Dân quân tự vệ.”.",
+    "Luật số 98/2025/QH15 có căn cứ ban hành như sau:",
+    "“Căn cứ Hiến pháp nước Cộng hòa xã hội chủ nghĩa Việt Nam đã được sửa đổi, bổ sung",
+    "một số điều theo Nghị quyết số 203/2025/QH15;",
+    "Quốc hội ban hành Luật sửa đổi, bổ sung một số điều của 11 luật về quân sự, quốc phòng",
+    "tại Luật Quốc phòng số 22/2018/QH14 đã được sửa đổi, bổ sung một số điều theo Luật số",
+    "18/2023/QH15 và Luật số 38/2024/QH15, Luật Sĩ quan Quân đội nhân dân Việt Nam số",
+    "16/1999/QH10 đã được sửa đổi, bổ sung một số điều theo Luật số 19/2008/QH12, Luật số"
+  ],
+  "marker_examples": [
+    {
+      "before": "nh Luật Nghĩa vụ quân sự1.\nChương I\nNHỮNG QUY ĐỊN",
+      "after": "nh Luật Nghĩa vụ quân sự.\nChương I\nNHỮNG QUY ĐỊN"
+    },
+    {
+      "before": "ực của Quân đội nhân dân2.\n4. Xuất ngũ là việc hạ",
+      "after": "ực của Quân đội nhân dân.\n4. Xuất ngũ là việc hạ"
+    },
+    {
+      "before": " trong Quân đội\nnhân dân3.\n5. Hạ sĩ quan, binh sĩ",
+      "after": " trong Quân đội\nnhân dân.\n5. Hạ sĩ quan, binh sĩ"
+    },
+    {
+      "before": "ực của Quân đội nhân dân4.\nQuốc hội ban hành Luật",
+      "after": "ực của Quân đội nhân dân.\nQuốc hội ban hành Luật"
+    },
+    {
+      "before": "ủa Luật này.\n3. Công dân6 thực hiện nghĩa vụ tham",
+      "after": "ủa Luật này.\n3. Công dân thực hiện nghĩa vụ tham"
+    },
+    {
+      "before": " ngũ trong thời bình:\na)7 Dân quân thường trực có",
+      "after": " ngũ trong thời bình:\na) Dân quân thường trực có"
+    },
+    {
+      "before": "hưa\nđược xóa án tích;\nb)9 Đang bị áp dụng biện ph",
+      "after": "hưa\nđược xóa án tích;\nb) Đang bị áp dụng biện ph"
+    },
+    {
+      "before": "nghĩa vụ quân sự lần đầu11\n1. Tháng một hằng năm, ",
+      "after": "nghĩa vụ quân sự lần đầu\n1. Tháng một hằng năm, "
+    },
+    {
+      "before": "\ntrong Quân đội nhân dân15;\nc) Công dân thôi phục ",
+      "after": "\ntrong Quân đội nhân dân;\nc) Công dân thôi phục "
+    },
+    {
+      "before": "hạn có trách nhiệm:18\na)19 Kịp thời thông báo cho ",
+      "after": "hạn có trách nhiệm:18\na) Kịp thời thông báo cho "
+    }
+  ],
+  "article_count": 62,
+  "warnings": [],
+  "source_pdf": "data\\raw\\nvqs.pdf"
+}

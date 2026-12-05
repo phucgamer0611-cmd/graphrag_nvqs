@@ -29,6 +29,7 @@ class OllamaEmbedder:
         self.model = model
         self.cache_dir = cache_dir
         self.client = client or ollama.Client(host=host)
+        self.calls = 0
 
     def embed(self, texts: list[str]) -> np.ndarray:
         if not texts:
@@ -50,6 +51,7 @@ class OllamaEmbedder:
             for offset in range(0, len(missing_items), BATCH_SIZE):
                 batch = missing_items[offset : offset + BATCH_SIZE]
                 try:
+                    self.calls += 1
                     response = self.client.embed(
                         model=self.model,
                         input=[text for _, text in batch],

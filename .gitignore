@@ -15,6 +15,7 @@ docs/prompts
 docs/
 evaluate/questions/*.jsonl
 evaluate/answers/
+evaluate/paper_reference.json
 evaluate/work/
 evaluate/results/
 *.log

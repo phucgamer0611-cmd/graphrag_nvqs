@@ -46,6 +46,10 @@ Lập chỉ mục Neo4j chỉ dùng `data/processed/chunks_paper600.jsonl`; bộ
 
 Báo cáo cộng đồng chấp nhận từ 1 đến 5 findings. Mô hình được thử lại tối đa hai lần để sửa JSON; nếu vẫn không đạt, pipeline giữ phần hợp lệ và đánh dấu `low_quality=true` thay vì dừng. C0 là cấp cộng đồng thô nhất. Cửa sổ Ollama mặc định là 8192 token, có thể cấu hình qua `CTX_TOKENS`.
 
+## Đánh giá mù
+
+Sau khi có đồ thị, chạy `python -m evaluate.generate_questions`, duyệt thủ công bộ câu hỏi nếu cần, rồi chạy `python -m evaluate.generate_answers` và `python -m evaluate.build_pending`. Trong lúc chấm chỉ dùng `python -m evaluate.tools`; không mở `evaluate/work/key.json`, `evaluate/answers/` hoặc `evaluate/results/`. Sau khi chấm hết, chạy lần lượt `python -m evaluate.aggregate`, `python -m evaluate.compare_with_paper`, `python -m evaluate.human_calibration` và `python -m evaluate.report`. Mẫu hiệu chuẩn chưa được chấm tay sẽ không có kappa.
+
 ## Kiểm thử
 
 ```powershell

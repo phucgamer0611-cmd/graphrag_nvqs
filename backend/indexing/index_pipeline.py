@@ -376,6 +376,15 @@ def _pilot_snapshot(state: dict[str, Any]) -> dict[str, Any]:
             steps,
             sample_chunks,
         )
+    current_elapsed = sum(float(step.get("seconds", 0)) for step in steps.values())
+    current_non_extraction = sum(
+        float(steps.get(name, {}).get("seconds", 0))
+        for name in ("chunks", "graph", "communities", "reports")
+    )
+    measured_elapsed = (
+        current_non_extraction
+        + extraction_seconds_per_chunk * sample_chunks
+    )
     return {
         "chunk_count": int(state.get("chunk_count", 0)),
         "community_count": int(
@@ -387,8 +396,10 @@ def _pilot_snapshot(state: dict[str, Any]) -> dict[str, Any]:
         "embedding_requests": int(
             steps.get("chunks", {}).get("embedding_requests", 0)
         ),
-        "elapsed_seconds": sum(
-            float(step.get("seconds", 0)) for step in steps.values()
+        "elapsed_seconds": max(
+            current_elapsed,
+            float(previous_pilot.get("elapsed_seconds", 0)),
+            measured_elapsed,
         ),
         "steps": steps,
         "measured_extraction_seconds_per_chunk": extraction_seconds_per_chunk,
@@ -707,6 +718,14 @@ def run_pipeline(
             _save_state(state_path, state)
 
         pilot_metrics = state.get("pilot_metrics", {})
+        current_run_seconds = sum(
+            float(item.get("seconds", 0)) for item in state["steps"].values()
+        )
+        total_elapsed_seconds = (
+            max(current_run_seconds, float(pilot_metrics.get("elapsed_seconds", 0)))
+            if limit_chunks is not None and len(chunks) < source_chunk_count
+            else current_run_seconds + float(pilot_metrics.get("elapsed_seconds", 0))
+        )
         result = _write_stats(
             graph_client,
             {
@@ -720,17 +739,9 @@ def run_pipeline(
                     int(item.get("llm_calls", 0))
                     for item in state["steps"].values()
                 ),
-                "elapsed_seconds": sum(
-                    float(item.get("seconds", 0)) for item in state["steps"].values()
-                ) + float(pilot_metrics.get("elapsed_seconds", 0)),
+                "elapsed_seconds": total_elapsed_seconds,
                 "pilot_metrics": pilot_metrics,
-                "current_run_seconds": float(
-                    state["steps"].get("chunks", {}).get("seconds", 0)
-                    + state["steps"].get("extract", {}).get("seconds", 0)
-                    + state["steps"].get("graph", {}).get("seconds", 0)
-                    + state["steps"].get("communities", {}).get("seconds", 0)
-                    + state["steps"].get("reports", {}).get("seconds", 0)
-                ),
+                "current_run_seconds": current_run_seconds,
                 "steps": state["steps"],
             },
             input_chunk_count=len(chunks),

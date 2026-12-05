@@ -1,0 +1,524 @@
+{
+  "total_chars": 48256,
+  "estimated_tokens": 20981,
+  "chars_per_token": 2.3,
+  "chapter_count": 9,
+  "article_count": 62,
+  "clause_count": 160,
+  "point_count": 98,
+  "article_length_chars": {
+    "min": 13,
+    "median": 441.5,
+    "p90": 1814.1,
+    "max": 3875
+  },
+  "articles_over_1500_chars": 9,
+  "article_lengths": [
+    {
+      "dieu": "1",
+      "length": 149
+    },
+    {
+      "dieu": "2",
+      "length": 85
+    },
+    {
+      "dieu": "3",
+      "length": 2925
+    },
+    {
+      "dieu": "4",
+      "length": 2190
+    },
+    {
+      "dieu": "5",
+      "length": 157
+    },
+    {
+      "dieu": "6",
+      "length": 244
+    },
+    {
+      "dieu": "7",
+      "length": 425
+    },
+    {
+      "dieu": "8",
+      "length": 808
+    },
+    {
+      "dieu": "9",
+      "length": 1010
+    },
+    {
+      "dieu": "10",
+      "length": 593
+    },
+    {
+      "dieu": "11",
+      "length": 434
+    },
+    {
+      "dieu": "12",
+      "length": 111
+    },
+    {
+      "dieu": "13",
+      "length": 561
+    },
+    {
+      "dieu": "14",
+      "length": 106
+    },
+    {
+      "dieu": "15",
+      "length": 670
+    },
+    {
+      "dieu": "16",
+      "length": 610
+    },
+    {
+      "dieu": "17",
+      "length": 2073
+    },
+    {
+      "dieu": "18",
+      "length": 394
+    },
+    {
+      "dieu": "19",
+      "length": 748
+    },
+    {
+      "dieu": "20",
+      "length": 1457
+    },
+    {
+      "dieu": "21",
+      "length": 528
+    },
+    {
+      "dieu": "22",
+      "length": 356
+    },
+    {
+      "dieu": "23",
+      "length": 582
+    },
+    {
+      "dieu": "24",
+      "length": 1490
+    },
+    {
+      "dieu": "25",
+      "length": 305
+    },
+    {
+      "dieu": "26",
+      "length": 238
+    },
+    {
+      "dieu": "27",
+      "length": 1017
+    },
+    {
+      "dieu": "28",
+      "length": 280
+    },
+    {
+      "dieu": "29",
+      "length": 339
+    },
+    {
+      "dieu": "30",
+      "length": 211
+    },
+    {
+      "dieu": "31",
+      "length": 404
+    },
+    {
+      "dieu": "32",
+      "length": 199
+    },
+    {
+      "dieu": "33",
+      "length": 442
+    },
+    {
+      "dieu": "34",
+      "length": 1716
+    },
+    {
+      "dieu": "35",
+      "length": 2575
+    },
+    {
+      "dieu": "36",
+      "length": 1423
+    },
+    {
+      "dieu": "37",
+      "length": 1427
+    },
+    {
+      "dieu": "38",
+      "length": 13
+    },
+    {
+      "dieu": "39",
+      "length": 1022
+    },
+    {
+      "dieu": "40",
+      "length": 1672
+    },
+    {
+      "dieu": "41",
+      "length": 2501
+    },
+    {
+      "dieu": "42",
+      "length": 372
+    },
+    {
+      "dieu": "43",
+      "length": 399
+    },
+    {
+      "dieu": "44",
+      "length": 688
+    },
+    {
+      "dieu": "45",
+      "length": 336
+    },
+    {
+      "dieu": "46",
+      "length": 154
+    },
+    {
+      "dieu": "47",
+      "length": 1170
+    },
+    {
+      "dieu": "48",
+      "length": 347
+    },
+    {
+      "dieu": "49",
+      "length": 409
+    },
+    {
+      "dieu": "50",
+      "length": 3875
+    },
+    {
+      "dieu": "51",
+      "length": 349
+    },
+    {
+      "dieu": "52",
+      "length": 237
+    },
+    {
+      "dieu": "53",
+      "length": 386
+    },
+    {
+      "dieu": "54",
+      "length": 299
+    },
+    {
+      "dieu": "55",
+      "length": 447
+    },
+    {
+      "dieu": "56",
+      "length": 1825
+    },
+    {
+      "dieu": "57",
+      "length": 222
+    },
+    {
+      "dieu": "58",
+      "length": 468
+    },
+    {
+      "dieu": "59",
+      "length": 586
+    },
+    {
+      "dieu": "60",
+      "length": 311
+    },
+    {
+      "dieu": "61",
+      "length": 445
+    },
+    {
+      "dieu": "62",
+      "length": 441
+    }
+  ],
+  "longest_articles": [
+    {
+      "dieu": "50",
+      "title": "Chế độ, chính sách đối với hạ sĩ quan, binh sĩ phục vụ tại ngũ,",
+      "length": 3875
+    },
+    {
+      "dieu": "3",
+      "title": "Giải thích từ ngữ",
+      "length": 2925
+    },
+    {
+      "dieu": "35",
+      "title": "Trách nhiệm của cơ quan, tổ chức, cá nhân trong tuyển chọn,",
+      "length": 2575
+    },
+    {
+      "dieu": "41",
+      "title": "Tạm hoãn gọi nhập ngũ và miễn gọi nhập ngũ",
+      "length": 2501
+    },
+    {
+      "dieu": "4",
+      "title": "Nghĩa vụ quân sự",
+      "length": 2190
+    },
+    {
+      "dieu": "17",
+      "title": "Đăng ký nghĩa vụ quân sự bổ sung; khi thay đổi nơi cư trú hoặc",
+      "length": 2073
+    },
+    {
+      "dieu": "56",
+      "title": "Nhiệm vụ, quyền hạn của các bộ, cơ quan ngang bộ",
+      "length": 1825
+    },
+    {
+      "dieu": "34",
+      "title": "Thẩm quyền quyết định việc gọi công dân nhập ngũ và thực",
+      "length": 1716
+    },
+    {
+      "dieu": "40",
+      "title": "Sơ tuyển sức khỏe; khám sức khỏe cho công dân gọi nhập ngũ",
+      "length": 1672
+    },
+    {
+      "dieu": "24",
+      "title": "Hạng của hạ sĩ quan, binh sĩ dự bị",
+      "length": 1490
+    }
+  ],
+  "clauses_per_article": {
+    "counts": [
+      0,
+      0,
+      8,
+      4,
+      0,
+      2,
+      2,
+      4,
+      2,
+      6,
+      4,
+      2,
+      2,
+      0,
+      2,
+      3,
+      4,
+      3,
+      2,
+      6,
+      3,
+      2,
+      2,
+      3,
+      2,
+      2,
+      2,
+      2,
+      0,
+      0,
+      2,
+      0,
+      0,
+      6,
+      5,
+      3,
+      6,
+      0,
+      5,
+      7,
+      4,
+      2,
+      2,
+      4,
+      0,
+      0,
+      4,
+      2,
+      2,
+      4,
+      0,
+      0,
+      4,
+      3,
+      5,
+      6,
+      0,
+      4,
+      2,
+      2,
+      2,
+      0
+    ],
+    "articles_with_clauses": 47,
+    "article_ratio_with_clauses": 0.7580645161290323
+  },
+  "clause_length_chars": {
+    "min": 13,
+    "median": 128.5,
+    "p90": 372.29999999999995,
+    "max": 1873,
+    "over_400": 12,
+    "over_800": 2,
+    "over_1500": 1,
+    "count": 160,
+    "ratio_with_points": 0.1375
+  },
+  "quality": {
+    "articles_with_unusual_control_chars": [],
+    "articles_with_footnote_patterns": [],
+    "non_letter_character_ratio": 0.2810811929548606
+  },
+  "keywords": [
+    {
+      "term": "vụ",
+      "count": 273
+    },
+    {
+      "term": "công",
+      "count": 211
+    },
+    {
+      "term": "nghĩa",
+      "count": 191
+    },
+    {
+      "term": "nghĩa vụ",
+      "count": 189
+    },
+    {
+      "term": "sĩ",
+      "count": 165
+    },
+    {
+      "term": "ngũ",
+      "count": 145
+    },
+    {
+      "term": "thực",
+      "count": 124
+    },
+    {
+      "term": "hiện",
+      "count": 124
+    },
+    {
+      "term": "thực hiện",
+      "count": 120
+    },
+    {
+      "term": "chức",
+      "count": 98
+    },
+    {
+      "term": "số",
+      "count": 94
+    },
+    {
+      "term": "binh",
+      "count": 87
+    },
+    {
+      "term": "gọi",
+      "count": 84
+    },
+    {
+      "term": "hiện nghĩa",
+      "count": 83
+    },
+    {
+      "term": "tổ",
+      "count": 79
+    },
+    {
+      "term": "binh sĩ",
+      "count": 79
+    },
+    {
+      "term": "nhập",
+      "count": 76
+    },
+    {
+      "term": "hạ",
+      "count": 76
+    },
+    {
+      "term": "hạ sĩ",
+      "count": 76
+    },
+    {
+      "term": "nhập ngũ",
+      "count": 75
+    },
+    {
+      "term": "sĩ binh",
+      "count": 74
+    },
+    {
+      "term": "tổ chức",
+      "count": 73
+    },
+    {
+      "term": "từ",
+      "count": 69
+    },
+    {
+      "term": "tháng",
+      "count": 69
+    },
+    {
+      "term": "2025",
+      "count": 65
+    },
+    {
+      "term": "độ",
+      "count": 62
+    },
+    {
+      "term": "đăng",
+      "count": 62
+    },
+    {
+      "term": "việc",
+      "count": 60
+    },
+    {
+      "term": "ngày",
+      "count": 60
+    },
+    {
+      "term": "ký",
+      "count": 59
+    }
+  ]
+}

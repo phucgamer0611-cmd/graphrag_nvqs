@@ -2,16 +2,18 @@
 
 import hashlib
 import json
-import math
 from pathlib import Path
 from typing import Any
 
 import config
 from backend.graph.neo4j_client import Neo4jClient
 from backend.llm.prompts import community_report_messages, community_report_repair_messages
+from data.src.tokens import count_tokens
 
 COMMUNITY_REPORT_RETRIES = 2
-REPORT_CACHE_VERSION = "podcast-community-report-v2-numctx8192"
+REPORT_OUTPUT_TOKENS = 1024
+REPORT_PROMPT_RESERVE = 256
+REPORT_CACHE_VERSION = "podcast-community-report-v3-numctx8192-output1024"
 
 
 def _report_cache_key(model: str, context: str, ctx_tokens: int) -> str:
@@ -19,8 +21,11 @@ def _report_cache_key(model: str, context: str, ctx_tokens: int) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _estimated_tokens(text: str, chars_per_token: float) -> int:
-    return math.ceil(len(text) / chars_per_token)
+def report_context_budget(model_context_tokens: int = config.CTX_TOKENS) -> int:
+    budget = model_context_tokens - REPORT_OUTPUT_TOKENS - REPORT_PROMPT_RESERVE
+    if budget < 1:
+        raise ValueError("Model context is too small for community report generation.")
+    return budget
 
 
 def fit_community_context(
@@ -98,7 +103,9 @@ def fit_community_context(
         context = render(selected, selected_relationships)
     if len(context) > budget:
         context = context[: max(1, int(budget))]
-    return context, _estimated_tokens(context, chars_per_token)
+    while context and count_tokens(context) > ctx_tokens:
+        context = context[: max(1, int(len(context) * 0.9))]
+    return context, count_tokens(context)
 
 
 def validate_community_report(value: dict[str, Any]) -> dict[str, Any]:
@@ -222,10 +229,12 @@ def generate_community_reports(
                     "community_id": community_id,
                     "level": community["level"],
                     "paper_level": community["paper_level"],
-                    "tokens": _estimated_tokens(
-                        str(community["summary"])
-                        + str(community.get("findings_json") or ""),
-                        chars_per_token,
+                    "tokens": count_tokens(
+                        str(community.get("title") or "")
+                        + " "
+                        + str(community["summary"])
+                        + " "
+                        + str(community.get("findings_json") or "")
                     ),
                     "low_quality": low_quality,
                 }
@@ -298,7 +307,7 @@ def generate_community_reports(
                     messages,
                     json_mode=True,
                     temperature=0.1,
-                    num_predict=1536,
+                    num_predict=REPORT_OUTPUT_TOKENS,
                 )
                 try:
                     candidate = parse_json_object(raw)
@@ -359,7 +368,9 @@ def generate_community_reports(
                 "community_id": community_id,
                 "level": community["level"],
                 "paper_level": community["paper_level"],
-                "tokens": _estimated_tokens(report["summary"] + findings_json, chars_per_token),
+                "tokens": count_tokens(
+                    report["title"] + " " + report["summary"] + " " + findings_json
+                ),
                 "low_quality": report["low_quality"],
             }
         )

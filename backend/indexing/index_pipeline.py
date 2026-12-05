@@ -21,6 +21,7 @@ from backend.indexing.extract import (
 from backend.indexing.reports import (
     COMMUNITY_REPORT_RETRIES,
     generate_community_reports,
+    report_context_budget,
 )
 from backend.llm.ollama_client import OllamaClient
 from data.src.embeddings import OllamaEmbedder
@@ -623,7 +624,7 @@ def run_pipeline(
             report_result = generate_community_reports(
                 graph_client,
                 llm_client,
-                ctx_tokens=config.CTX_TOKENS,
+                ctx_tokens=report_context_budget(config.CTX_TOKENS),
             )
             state["steps"]["reports"] = {
                 "done": True,

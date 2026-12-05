@@ -7,8 +7,10 @@ from backend.indexing.reports import (
     REPORT_CACHE_VERSION,
     fit_community_context,
     generate_community_reports,
+    report_context_budget,
     validate_community_report,
 )
+from data.src.tokens import count_tokens
 
 
 def _report(findings):
@@ -45,6 +47,21 @@ def test_community_context_prioritizes_child_reports_within_budget():
     assert tokens <= 50
     assert "High" in context
     assert "Low" not in context
+
+
+def test_community_context_is_trimmed_to_actual_token_budget():
+    context, tokens = fit_community_context(
+        [{"entity_id": "x", "name": "Design", "type": "concept", "description": "trade-offs " * 100}],
+        [],
+        [],
+        ctx_tokens=50,
+        chars_per_token=10000,
+    )
+    assert tokens == count_tokens(context)
+    assert tokens <= 50
+    assert report_context_budget(8192) == 6912
+    with pytest.raises(ValueError, match="too small"):
+        report_context_budget(1000)
 
 
 class ReportClient:
